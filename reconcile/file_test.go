@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bot-loop/bot-record/callog"
+	"github.com/ai-workkit/bot-record/callog"
 )
 
 func TestFileTraces(t *testing.T) {

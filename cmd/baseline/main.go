@@ -9,8 +9,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/bot-loop/bot-record/baseline"
-	"github.com/bot-loop/bot-record/sfjournal"
+	"github.com/ai-workkit/bot-record/baseline"
+	"github.com/ai-workkit/bot-record/sfjournal"
 )
 
 func main() {

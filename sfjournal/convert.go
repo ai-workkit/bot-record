@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 )
 
 // Options는 변환 옵션이다.

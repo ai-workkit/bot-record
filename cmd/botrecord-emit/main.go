@@ -14,8 +14,8 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/bot-loop/bot-record/otelrecord"
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/otelrecord"
+	"github.com/ai-workkit/bot-record/record"
 )
 
 // sendTimeout은 Emit의 대기와 남은 span 내보내기에 각각 두는 상한이다.

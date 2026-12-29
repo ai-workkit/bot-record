@@ -11,8 +11,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/bot-loop/bot-record/record"
-	"github.com/bot-loop/bot-record/sfjournal"
+	"github.com/ai-workkit/bot-record/record"
+	"github.com/ai-workkit/bot-record/sfjournal"
 )
 
 func main() {
