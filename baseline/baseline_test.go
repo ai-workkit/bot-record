@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bot-loop/bot-record/sfjournal"
+	"github.com/ai-workkit/bot-record/sfjournal"
 )
 
 func ended(id int64, task, outcome, cause string) sfjournal.RunRow {

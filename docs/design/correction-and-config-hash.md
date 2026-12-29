@@ -1,6 +1,6 @@
 # 교정 판정·요약의 호출처와 설정 해시 계산
 
-- 대상 이슈: bot-loop/bot-record#32
+- 대상 이슈: ai-workkit/bot-record#32
 - 상태: 정함. 호출 코드는 아직 없음
 - 기준 코드: `bot-runtime` `0ef809c`, `review-bot` `8b5e519`
 
@@ -27,7 +27,7 @@
 
 ### `record.Summarize`
 
-- 호출처: `reviewbot report --week`의 「첫 사람 리뷰까지 시간」(bot-loop/review-bot#17)
+- 호출처: `reviewbot report --week`의 「첫 사람 리뷰까지 시간」(ai-workkit/review-bot#17)
 - `weekly/report.go`의 중앙값·최댓값 직접 계산을 바꿔 평균까지 함께 출력. 값의 단위는 시간
 
 ### 필요한 판
@@ -51,10 +51,10 @@
 
 - 맵 키는 정렬되고 `<`, `>`, `&`는 `\u003c` 꼴로 적힘
 - 검산 값: `{"provider":"p","model":"m","reasoning_effort":"low","prompt":"\u003ca\u003e\n","skills":{},"tools":["t"]}` → `0982088324baa39a`
-- 호출처: `bot-runtime`이 실행마다 `record.Run`을 만드는 곳(bot-loop/bot-runtime#30)
+- 호출처: `bot-runtime`이 실행마다 `record.Run`을 만드는 곳(ai-workkit/bot-runtime#30)
 - 선언형이 아닌 봇과 `bot-runtime` 밖에서 도는 봇이 위 여섯 값을 채울 수 없으면 속성을 넣지 않음. 일부 값만으로 만들지 않음
 
 ## 남은 것
 
 - 30일·90일 재채점 구현과 결과를 적을 자리. 담당 이슈 없음
-- 운영 실행에 `bot.config_hash`를 적는 호출. `bot-runtime`에 `eval.LoadSettings`와 `Settings.RecordHash`는 있고, 부르는 워커는 아직 없음(모델 호출 bot-loop/bot-runtime#25, 실행 기록 bot-loop/bot-runtime#30)
+- 운영 실행에 `bot.config_hash`를 적는 호출. `bot-runtime`에 `eval.LoadSettings`와 `Settings.RecordHash`는 있고, 부르는 워커는 아직 없음(모델 호출 ai-workkit/bot-runtime#25, 실행 기록 ai-workkit/bot-runtime#30)

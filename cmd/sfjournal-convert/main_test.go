@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/record"
 )
 
 // software-factory internal/journal 스키마(2026-12-22 main)의 runs·steps다.

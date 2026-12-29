@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/bot-loop/bot-record/langfuse"
+	"github.com/ai-workkit/bot-record/langfuse"
 )
 
 func TestLangfuseTraces(t *testing.T) {

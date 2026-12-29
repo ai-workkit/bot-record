@@ -15,8 +15,8 @@ import (
 
 	"go.opentelemetry.io/otel"
 
-	"github.com/bot-loop/bot-record/otelrecord"
-	"github.com/bot-loop/bot-record/record"
+	"github.com/ai-workkit/bot-record/otelrecord"
+	"github.com/ai-workkit/bot-record/record"
 )
 
 func TestRun(t *testing.T) {

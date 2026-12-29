@@ -3,7 +3,7 @@ package reconcile
 import (
 	"context"
 
-	"github.com/bot-loop/bot-record/langfuse"
+	"github.com/ai-workkit/bot-record/langfuse"
 )
 
 // LangfuseTraces는 Langfuse에 들어간 루트 trace 수를 TraceCounter로 쓴다.

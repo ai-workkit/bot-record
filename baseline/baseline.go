@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/bot-loop/bot-record/sfjournal"
+	"github.com/ai-workkit/bot-record/sfjournal"
 )
 
 // Ratio는 비율 지표의 분자와 분모다.

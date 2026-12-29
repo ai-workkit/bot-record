@@ -13,8 +13,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/bot-loop/bot-record/langfuse"
-	"github.com/bot-loop/bot-record/reconcile"
+	"github.com/ai-workkit/bot-record/langfuse"
+	"github.com/ai-workkit/bot-record/reconcile"
 )
 
 func main() {

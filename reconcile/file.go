@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/bot-loop/bot-record/callog"
+	"github.com/ai-workkit/bot-record/callog"
 )
 
 // CallLog는 callog 파일을 CallCounter로 쓴다.

@@ -1,4 +1,4 @@
-module github.com/bot-loop/bot-record
+module github.com/ai-workkit/bot-record
 
 go 1.27
 
