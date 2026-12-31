@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-workkit/bot-record/internal/fakelangfuse"
 	"github.com/ai-workkit/bot-record/langfuse"
+	"github.com/ai-workkit/bot-record/langfuse/langfusetest"
 	"github.com/ai-workkit/bot-record/otelrecord"
 	"github.com/ai-workkit/bot-record/record"
 )
@@ -34,7 +34,7 @@ func testRun(event string, at time.Time) record.Run {
 }
 
 // emit은 실행을 정해진 trace id로 보낸다.
-func emit(t *testing.T, srv *fakelangfuse.Server, runs ...record.Run) {
+func emit(t *testing.T, srv *langfusetest.Server, runs ...record.Run) {
 	t.Helper()
 	ctx := context.Background()
 	tp, err := otelrecord.NewProvider(ctx, otelrecord.ExportConfig{EndpointURL: srv.Traces(), ServiceName: "t", Environment: "local"})
@@ -79,7 +79,7 @@ func score(baseURL, stdin string, args ...string) result {
 }
 
 func TestScore_SendTwice(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	r := testRun("Ev1", start)
 	emit(t, srv, r)
 	id := otelrecord.StableTraceID(r).String()
@@ -114,7 +114,7 @@ func TestScore_SendTwice(t *testing.T) {
 }
 
 func TestScore_ChangedVerdictReplaces(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	r := testRun("Ev1", start)
 	emit(t, srv, r)
 	runs := runsFile(t, r)
@@ -141,13 +141,13 @@ func TestScore_ChangedVerdictReplaces(t *testing.T) {
 }
 
 func TestScore_RejectsLines(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	r := testRun("Ev1", start)
 	emit(t, srv, r)
 	id := otelrecord.StableTraceID(r).String()
 	missing := strings.Repeat("ab", 16)
 	cases := []struct{ line, want string }{
-		{`{"trace_id":"` + id + `","name":"route_label","value":"faq"}`, `모르는 Score 이름 "route_label"`},
+		{`{"trace_id":"` + id + `","name":"unknown_score","value":"faq"}`, `모르는 Score 이름 "unknown_score"`},
 		{`{"trace_id":"` + id + `","name":"quiz_correct","value":"원문값"}`, "quiz_correct: 값은 true나 false"},
 		{`{"trace_id":"` + id + `","name":"judge_score","value":"원문값"}`, "judge_score: 값은 수"},
 		{`{"trace_id":"` + id + `","name":"finding_label","value":"원문값"}`, "finding_label: 값은 true_positive, "},
@@ -229,7 +229,7 @@ func TestScore_PartialFailure(t *testing.T) {
 		{"인증 오류면 멈춤", http.StatusUnauthorized, 1, "보내지 못한 줄: 2, 3\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			srv := fakelangfuse.New(t)
+			srv := langfusetest.New(t)
 			emit(t, srv, r)
 			got := score(failNth(t, srv.URL, 2, c.status), in)
 			if got.code != 1 || !strings.Contains(got.stderr, c.left) || len(srv.Scores()) != c.saved {
@@ -244,11 +244,27 @@ func TestScore_PartialFailure(t *testing.T) {
 
 // 같은 이벤트를 다시 처리하면 늦게 끝난 실행의 판정이다.
 func TestScore_LatestRunWins(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	early, late := testRun("Ev1", start), testRun("Ev1", start.Add(time.Hour))
 	emit(t, srv, early, late)
 	got := score(srv.URL, `{"run_id":"Ev1","name":"answer_resolved","value":true}`, "-runs", runsFile(t, late, early))
 	if want := "trace_id=" + otelrecord.StableTraceID(late).String(); got.code != 0 || !strings.Contains(got.stdout, want) {
+		t.Errorf("종료 코드 = %d, stdout = %q, 기대 %s\n%s", got.code, got.stdout, want, got.stderr)
+	}
+}
+
+// 메시지 하나로 여러 봇이 돌면 이벤트 id가 같다. 어느 봇의 실행인지 모르면 다른 봇의 trace에 붙일 수 있다.
+func TestScore_SameEventOtherBot(t *testing.T) {
+	srv := langfusetest.New(t)
+	mine, other := testRun("Ev1", start), testRun("Ev1", start.Add(time.Hour))
+	other.Attrs[record.BotID] = "other-bot"
+	emit(t, srv, mine, other)
+	runs, in := runsFile(t, mine, other, other), `{"run_id":"Ev1","name":"answer_resolved","value":true}`
+	if got := score(srv.URL, in, "-runs", runs); got.code != 1 || !strings.Contains(got.stderr, "여러 봇의 실행") || len(srv.Scores()) != 0 {
+		t.Errorf("종료 코드 = %d, Score %d개\n%s", got.code, len(srv.Scores()), got.stderr)
+	}
+	got := score(srv.URL, in, "-runs", runs, "-bot", "work-bot")
+	if want := "trace_id=" + otelrecord.StableTraceID(mine).String(); got.code != 0 || !strings.Contains(got.stdout, want) {
 		t.Errorf("종료 코드 = %d, stdout = %q, 기대 %s\n%s", got.code, got.stdout, want, got.stderr)
 	}
 }
@@ -260,12 +276,13 @@ func TestScore_Options(t *testing.T) {
 	}
 	line := `{"trace_id":"` + strings.Repeat("ab", 16) + `","name":"quiz_correct","value":true}`
 	for name, r := range map[string]result{
-		"모르는 옵션":     score("http://127.0.0.1:1", line, "-x"),
-		"남는 인자":      score("http://127.0.0.1:1", line, "a.jsonl"),
-		"실행 파일 없음":   score("http://127.0.0.1:1", line, "-runs", broken+"x"),
-		"깨진 실행 파일":   score("http://127.0.0.1:1", line, "-runs", broken),
-		"원격 평문 http": score("http://langfuse.example", line),
-		"주소 없음":      score("", line),
+		"모르는 옵션":        score("http://127.0.0.1:1", line, "-x"),
+		"남는 인자":         score("http://127.0.0.1:1", line, "a.jsonl"),
+		"실행 파일 없음":      score("http://127.0.0.1:1", line, "-runs", broken+"x"),
+		"-runs 없는 -bot": score("http://127.0.0.1:1", line, "-bot", "work-bot"),
+		"깨진 실행 파일":      score("http://127.0.0.1:1", line, "-runs", broken),
+		"원격 평문 http":    score("http://langfuse.example", line),
+		"주소 없음":         score("", line),
 	} {
 		if r.code != 2 || r.stderr == "" {
 			t.Errorf("%s: 종료 코드 = %d, stderr = %q", name, r.code, r.stderr)

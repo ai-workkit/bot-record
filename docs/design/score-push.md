@@ -7,7 +7,7 @@
 
 ```sh
 # LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY는 환경 변수로 준다
-botrecord-score [-runs runs.jsonl] < scores.jsonl
+botrecord-score [-runs runs.jsonl [-bot work-bot]] < scores.jsonl
 ```
 
 | 종료 코드 | 뜻 |
@@ -61,7 +61,8 @@ botrecord-score [-runs runs.jsonl] < scores.jsonl
 - 보내기 전에 Observations API v2로 루트를 찾음. 없으면 그 줄을 보내지 않고 알림. Langfuse는 없는 trace의 Score도 받으므로 먼저 확인해야 함
 - trace가 방금 들어왔으면 아직 조회되지 않을 수 있음. 나중에 같은 파일을 다시 보냄
 - `run_id`는 `-runs` 파일의 `record.Run`에서 `StableTraceID`로 trace id를 구함. `botrecord-emit -batch`나 `Options.StableIDs`로 보낸 실행에만 맞음. 무작위 id로 보낸 실행은 `trace_id`를 적어야 함
-- 같은 `run_id`가 여럿이면 가장 늦게 끝난 실행을 씀
+- 같은 봇의 같은 `run_id`가 여럿이면 가장 늦게 끝난 실행을 씀
+- 메시지 하나로 여러 봇이 돌면 `bot.event_id`가 같음. `-runs`에 여러 봇의 실행이 섞였으면 `-bot`으로 고름. 고르지 않으면 겹치는 `run_id`의 줄을 거부함
 
 ## 실패
 
@@ -77,7 +78,7 @@ botrecord-score [-runs runs.jsonl] < scores.jsonl
 
 | 봇 | 그대로 되는지 | 필요한 일 |
 |---|---|---|
-| `work-bot` 피드백 | `helpful_reaction`, `intervention_should_not_have`, `answer_resolved`는 그대로 읽음 | 실행을 `StableIDs`로 보내야 `-runs`로 이어짐. `route_label`은 스키마에 없어 거부됨 |
+| `work-bot` 피드백 | `route_label`, `helpful_reaction`, `intervention_should_not_have`, `answer_resolved`를 그대로 읽음 | 실행을 `botrecord-emit -batch`나 `StableIDs`로 보내야 `-runs`로 이어짐 |
 | `review-bot` 채점 보고서 | JSON 하나라 아래처럼 바꿔야 함 | 보고서에 trace id가 없음 |
 | `ops-board` 투표 | 못 보냄 | 대상이 trace가 아니라 알림이고 누른 사람 id가 들어 있음 |
 
@@ -97,7 +98,7 @@ jq -c --arg t "$TRACE_ID" \
 | 늦은 판정만 보냄, 값이 바뀌면 바꿈 | `TestScore_ChangedVerdictReplaces` |
 | 모르는 이름·필드, 틀린 값, 대상 없음 거부 | `TestScore_RejectsLines`, `TestScoreValue` |
 | 남은 줄과 종료 코드 | `TestScore_PartialFailure` |
-| 늦게 끝난 실행 | `TestScore_LatestRunWins` |
+| 늦게 끝난 실행, 같은 이벤트의 다른 봇 | `TestScore_LatestRunWins`, `TestScore_SameEventOtherBot` |
 | 응답 id, 400 구분, 429 한 번 | `TestCreateScore_Errors`, `TestCreateScore_RetriesOnce` |
 | 가장 이른 루트, 페이지 상한 | `TestFindTrace`, `TestFindTrace_Errors` |
 

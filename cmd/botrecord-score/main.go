@@ -64,11 +64,16 @@ func run(ctx context.Context, args []string, client *langfuse.Client, stdin io.R
 	fs := flag.NewFlagSet("botrecord-score", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	runsPath := fs.String("runs", "", "실행 기록 JSON Lines 파일. run_id를 trace id로 바꿀 때 씀")
+	botID := fs.String("bot", "", "-runs에서 이 bot.id의 실행만 봄. 여러 봇의 실행이 한 파일에 있을 때 씀")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
 		say(stderr, "평가 기록은 표준 입력으로 받음: %q\n", fs.Args())
+		return 2
+	}
+	if *botID != "" && *runsPath == "" {
+		say(stderr, "-bot은 -runs와 함께 씀\n")
 		return 2
 	}
 	if err := client.Check(); err != nil {
@@ -80,9 +85,9 @@ func run(ctx context.Context, args []string, client *langfuse.Client, stdin io.R
 		say(stderr, "%v\n", err)
 		return 2
 	}
-	traces := map[string]string{}
+	var traces map[string]runTrace
 	if *runsPath != "" {
-		if traces, err = readRuns(*runsPath); err != nil {
+		if traces, err = readRuns(*runsPath, *botID); err != nil {
 			say(stderr, "%v\n", err)
 			return 2
 		}
@@ -166,7 +171,7 @@ func send(ctx context.Context, client *langfuse.Client, s langfuse.Score, found 
 	return client.CreateScore(ctx, s)
 }
 
-func parseLine(data []byte, names map[string]schema.Score, traces map[string]string) (line, error) {
+func parseLine(data []byte, names map[string]schema.Score, traces map[string]runTrace) (line, error) {
 	var in input
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -181,9 +186,14 @@ func parseLine(data []byte, names map[string]schema.Score, traces map[string]str
 	}
 	id := in.TraceID
 	if in.RunID != "" {
-		if id = traces[in.RunID]; id == "" {
+		t, ok := traces[in.RunID]
+		if !ok {
 			return line{}, fmt.Errorf("-runs에 없는 run_id %q", in.RunID)
 		}
+		if t.ambiguous {
+			return line{}, fmt.Errorf("run_id %q에 여러 봇의 실행이 있음. -bot으로 고름", in.RunID)
+		}
+		id = t.id
 	}
 	if !traceIDPattern.MatchString(id) {
 		return line{}, errors.New("trace_id 형식은 소문자 16진수 32자")
@@ -205,24 +215,41 @@ func scoreID(traceID, name, subject string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// readRuns는 실행 기록에서 bot.event_id별 trace id를 구한다. botrecord-emit -batch로 보낸 trace와 같다.
-// 같은 이벤트를 여러 번 처리했으면 가장 늦게 끝난 실행이다.
-func readRuns(path string) (ids map[string]string, err error) {
+// runTrace는 bot.event_id 하나가 가리키는 trace다.
+type runTrace struct {
+	id, bot   string
+	end       time.Time
+	ambiguous bool // 다른 봇도 같은 이벤트로 돌았음
+}
+
+// readRuns는 실행 기록에서 bot.event_id별 trace를 구한다. botrecord-emit -batch로 보낸 trace와 같다.
+// botID가 있으면 그 봇의 실행만 본다. 같은 봇이 같은 이벤트를 여러 번 처리했으면 가장 늦게 끝난 실행이다.
+func readRuns(path, botID string) (traces map[string]runTrace, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	ids, ends := map[string]string{}, map[string]time.Time{}
-	return ids, eachLine(f, func(n int, data []byte) error {
+	traces = map[string]runTrace{}
+	return traces, eachLine(f, func(n int, data []byte) error {
 		r, err := record.DecodeRun(bytes.NewReader(data))
 		if err != nil {
 			return fmt.Errorf("%s %d번째 줄: %w", path, n, err)
 		}
 		event, _ := r.Attrs[record.EventID].(string)
-		if event != "" && !r.End.Before(ends[event]) {
-			ids[event], ends[event] = otelrecord.StableTraceID(r).String(), r.End
+		bot, _ := r.Attrs[record.BotID].(string)
+		if event == "" || (botID != "" && bot != botID) {
+			return nil
 		}
+		next := runTrace{id: otelrecord.StableTraceID(r).String(), bot: bot, end: r.End}
+		if old, ok := traces[event]; ok {
+			if old.bot != bot || old.ambiguous {
+				next.ambiguous = true
+			} else if r.End.Before(old.end) {
+				return nil
+			}
+		}
+		traces[event] = next
 		return nil
 	})
 }
