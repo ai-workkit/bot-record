@@ -39,6 +39,7 @@
 | `bot.proposal_id` | span | 제안 ID. 액션 기록 객체와 span을 잇는 키. 승인 문서의 `proposal_id`와 같은 값(UTF-8 1~128바이트, 제어 문자 없음) |
 | `bot.action_type_version` | span | 제안 당시 액션 유형 정의 버전(16진 소문자 16자) |
 | `bot.refusal` | span | 거부 코드. `self_approval`, `sha_mismatch`, `expired` 같은 snake_case 또는 `validation:<id>`. 오류 문구는 넣지 않음 |
+| `bot.requested_by`, `bot.proposal_recorded_at` | span | 제안한 봇(`bot:<id>`)과 온톨로지가 제안을 기록한 때(RFC 3339, UTC). `bot-approval`이 `proposed` 사건에만 남긴다. 일일 대사가 온톨로지와 같은 봇, 같은 날로 센다. 제안자가 사람이면 `bot.requested_by`를 남기지 않는다 |
 | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `bot.cost_usd`, `bot.latency_ms` | span | 비용과 지연 |
 | `finding_label` | Score | 참·등급 과대·거짓·중복·근거 부족·놓침(리뷰 지적 단위) |
 | `applied_before_merge`, `outdated_7d` | Score | 머지 전 반영, 7일 안 해당 줄 변경(자동) |

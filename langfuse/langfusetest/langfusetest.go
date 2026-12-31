@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +31,8 @@ type Observation struct {
 	EndTime   time.Time `json:"endTime"`
 
 	Environment string `json:"environment"`
+
+	Metadata map[string]string `json:"metadata,omitempty"` // span 속성. 키에 "attributes."가 붙고 fields에 metadata가 있을 때만 돌려준다
 }
 
 type key struct {
@@ -140,6 +144,7 @@ func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
 					StartTime:   time.Unix(0, int64(sp.StartTimeUnixNano)).UTC(),
 					EndTime:     time.Unix(0, int64(sp.EndTimeUnixNano)).UTC(),
 					Environment: environment,
+					Metadata:    metadata(sp.Attributes),
 				}
 				s.observations[key{o.TraceID, o.ID, o.StartTime.UnixNano()}] = o
 			}
@@ -174,6 +179,16 @@ func langfuse(attrs []*commonpb.KeyValue, name string) string {
 	return ""
 }
 
+func metadata(attrs []*commonpb.KeyValue) map[string]string {
+	out := map[string]string{}
+	for _, kv := range attrs {
+		if v, ok := kv.Value.Value.(*commonpb.AnyValue_StringValue); ok && !strings.HasPrefix(kv.Key, "langfuse.") {
+			out["attributes."+kv.Key] = v.StringValue
+		}
+	}
+	return out
+}
+
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	bound := func(name string, fallback time.Time) time.Time {
@@ -184,12 +199,33 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		return at
 	}
 	from, to := bound("fromStartTime", time.Time{}), bound("toStartTime", time.Unix(1<<40, 0))
+	var filters []struct{ Type, Column, Key, Operator, Value string }
+	if raw := q.Get("filter"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &filters); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+	}
+	match := func(o Observation) bool {
+		for _, f := range filters {
+			if f.Type != "stringObject" || f.Column != "metadata" || f.Operator != "=" {
+				s.t.Errorf("가짜 Langfuse가 모르는 filter: %+v", f)
+			}
+			if o.Metadata[f.Key] != f.Value {
+				return false
+			}
+		}
+		return true
+	}
 	data := []Observation{}
 	for _, o := range s.Observations() {
 		if (q.Get("isRootObservation") == "true" && o.ParentID != "") ||
 			(q.Get("traceId") != "" && q.Get("traceId") != o.TraceID) ||
-			o.StartTime.Before(from) || !o.StartTime.Before(to) {
+			o.StartTime.Before(from) || !o.StartTime.Before(to) || !match(o) {
 			continue
+		}
+		if !slices.Contains(strings.Split(q.Get("fields"), ","), "metadata") {
+			o.Metadata = nil
 		}
 		data = append(data, o)
 	}

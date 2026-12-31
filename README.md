@@ -68,6 +68,9 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FIL
 # 온톨로지 수를 파일 대신 API로 받는다
 go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FILE \
   -ontology-url https://ontology.example -ontology-key-file KEYFILE -proposed-file FILE
+# proposed 사건 수도 파일 대신 Langfuse에서 센다
+go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces langfuse \
+  -ontology-url https://ontology.example -ontology-key-file KEYFILE -proposed langfuse -langfuse-keep-days 90
 ```
 
 - 하루는 UTC `[00:00Z, 다음 날 00:00Z)`. `-day` 기본값은 UTC 기준 어제
@@ -87,14 +90,14 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FIL
 | 비교 | 기록 쪽(`records`) | 온톨로지 쪽(`objects`) | 다르면 |
 |---|---|---|---|
 | 실행 | trace 수(`-traces`) | `BotRun` 수(`-ontology-file`이나 `-ontology-url`의 `bot_runs`) | `bot_run_mismatch` |
-| 제안 | `proposed` 사건 수(`-proposed-file`의 `proposed`) | `Proposal` 수(같은 곳의 `proposals`) | `proposal_mismatch` |
+| 제안 | `proposed` 사건 수(`-proposed-file`의 `proposed`나 `-proposed langfuse`) | `Proposal` 수(같은 곳의 `proposals`) | `proposal_mismatch` |
 
 ```json
 {"day":"2026-12-22","bot_runs":{"review-bot":5},"proposals":{"review-bot":1}}
 {"day":"2026-12-22","proposed":{"review-bot":1}}
 ```
 
-- 온톨로지 수와 `-proposed-file`은 함께 준다. 한쪽만 주면 종료 코드 2. 둘 다 주지 않으면 온톨로지 대사를 하지 않고 출력도 전과 같다
+- 온톨로지 수와 `proposed` 사건 수(`-proposed-file`이나 `-proposed langfuse`)는 함께 준다. 한쪽만 주면 종료 코드 2. 둘 다 주지 않으면 온톨로지 대사를 하지 않고 출력도 전과 같다
 - 봇 이름은 `bot.id`다. `bot:` 접두사를 붙이지 않는다
 - `proposed`는 사건을 남긴 `bot-approval`이 아니라 제안한 봇으로 센다
 - `proposals`에는 접수되지 않은 `refused` 제안을 넣지 않는다. 이런 제안에는 `proposed` 사건이 없다
@@ -117,6 +120,20 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FIL
 | 401 `unauthorized` | 키와 두 기계의 시계를 확인한다. 5분 넘게 어긋나도 거부된다 |
 | 503 `daily_counts_unavailable`, 연결 실패 | 다시 부른다. 자동으로 다시 부르지는 않는다 |
 | 다른 날짜, 모르는 필드, 64KiB를 넘는 응답 | 주소와 온톨로지의 버전을 확인한다 |
+
+#### `proposed` 사건을 Langfuse에서 세기
+
+- `-proposed langfuse`는 `-traces langfuse`와 같은 환경 변수로 Observations API v2를 읽는다. `-proposed-file`과 함께 쓸 수 없다(종료 코드 2)
+- `bot-approval`이 접수할 때 남긴 span(`bot.event=proposed`)을 `bot.requested_by`(제안한 봇)별로 센다. 날은 접수한 시각이 아니라 `bot.proposal_recorded_at`(온톨로지가 제안을 기록한 때)으로 나눈다. 온톨로지의 하루 수가 같은 값으로 나뉘어 자정을 넘겨 접수한 제안도 양쪽에서 같은 날이다
+- 그래서 그날이 아니라 그날 00:00Z의 5분 전부터 다음 날 00:00Z의 24시간 5분 뒤까지 접수된 것을 읽는다. 24시간은 온톨로지의 액션 정의가 정할 수 있는 가장 긴 제안 기한(`submission.expires_in`의 상한 86400초)이다. 503 뒤에 다시 보낸 제안이 기한 직전에 접수될 수 있다. 5분은 두 서비스의 시계가 어긋날 수 있는 한도(`reqauth.MaxSkew`)다. 온톨로지가 상한을 늘리면 `reconcile`의 `maxProposalLife`도 늘린다
+- 그 구간이 끝나기 전에 모자란 봇은 `proposal_mismatch`가 아니라 두 수를 적은 `not_compared`다. 상세에 적힌 시각 뒤에 다시 돌린다. 수가 같으면 모두 접수된 것이라 바로 일치로 끝난다. 사건이 더 많으면 기다려도 맞지 않으므로 바로 불일치다
+- 일부만 셀 수 있으면 수를 내지 않고 `not_compared`로 올린다. 종료 코드 1
+
+| 경우 | 할 일 |
+|---|---|
+| 읽는 구간에 기록한 때가 없는 기록이 있거나, 그날 기록에 봇이 없음 | `ontology`와 `bot-approval`이 두 속성을 남기는 버전인지 본다. 올린 날까지는 옛 기록이 섞여 견주지 못하고 다음 날부터 견준다 |
+| 보관 기간이 지난 날 | `-langfuse-keep-days`는 Langfuse의 보관 일수(`bot-deploy`의 `LANGFUSE_RETENTION_DAYS`)다. 지워진 날을 0건으로 세지 않도록 꼭 준다. 구간이 전날에 걸쳐 하루 일찍 거부한다 |
+| 페이지 50개 초과, 응답 실패, 모르는 모양의 응답 | `-traces langfuse`와 같다 |
 
 #### 언제 돌리나
 
@@ -187,6 +204,7 @@ go test -race ./...
 - 온톨로지 대사의 단위 테스트(고정 파일). 가드(한쪽에만 있는 봇, 수 없음과 0의 구분, 수집 실패 시 비교하지 않음, 등록 안 된 봇, 날짜·빠진 필드·`null`·음수·겹친 키 거부, 두 파일 함께, 온톨로지 파일이 없을 때 전과 같은 출력)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - 온톨로지 API로 받는 대사의 단위 테스트(가짜 서버). 가드(서명과 호출자, 200만 받음, 날짜, 모르는 필드, 응답 상한, 잘린 응답, 리다이렉트, 평문 원격 주소, 빈 키, 옵션 조합, 키와 본문을 출력하지 않음)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - 임시 Postgres 18.7에 붙인 온톨로지의 실제 핸들러(`DailyCounts`)에 `reconcile-daily`를 돌려 일치(종료 코드 0), `BotRun` 하나 모자람, 오늘과 2년 전(409), 다른 키(401), DB 끊김(503)을 봤다.
+- `-proposed langfuse`의 단위 테스트(가짜 Langfuse). 가드(자정 경계, 기한 직전의 접수, 시계 어긋남, 두 속성이 없거나 가려진 기록, 보관 기간, 페이지 상한, 둘째 페이지 실패, 겹친 span, `filter`를 모르는 응답, 접수될 수 있는 날의 모자람, 옵션 조합)를 하나씩 빼면 테스트가 실패하는지도 확인했다. `bot-approval`의 클라이언트, 게이트, 기록기가 가짜 Langfuse에 남긴 span으로도 돌려 일치, 모자람, 속성 없음을 봤다.
 - Langfuse 세션, 버전, 환경, 비용 속성의 단위 테스트(있음과 없음, 환경 이름 형식, 대사의 수가 그대로임). 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 이름과 처리는 Langfuse 4.98.0 소스로 확인했다.
 - `botrecord-emit -batch`와 정해진 trace id·span id의 단위 테스트. 두 번 보내기, 응답만 실패한 뒤 이어서 보내기, 지난 시각, 틀린 줄을 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - `schema/`, `langfuse/` Score 쓰기, `cmd/botrecord-score`의 단위 테스트. 같은 파일을 두 번 보내기, 바뀐 판정, 거부하는 줄 열네 가지, 일부 실패 뒤 다시 보내기를 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
@@ -200,8 +218,8 @@ go test -race ./...
 - 실제 Langfuse에 같은 기록을 두 번 보낸 뒤 화면의 단계와 비용이 합쳐지는 데 걸리는 시간. 테이블의 키만 4.98.0 소스로 확인했다.
 - 실제 Langfuse에 Score 보내기. 요청 형식과 저장 키만 4.98.0 소스로 확인했다.
 - 배포된 온톨로지와의 대사. 키 등록과 네트워크 허용은 배포 쪽 일이다.
-- `proposed` 사건을 봇별로 세는 코드가 없어 `-proposed-file`로만 받는다.
-- 자정에 걸친 제안. 온톨로지에 기록한 시각과 게이트가 접수한 시각이 다른 날이면 양쪽 날에 불일치가 난다.
+- 실제 Langfuse에서 `proposed` 사건 세기. 속성이 metadata의 `attributes.<이름>`에 들어가고 `filter`로 고를 수 있다는 것은 4.98.0 소스로만 확인했다. 모양이 다르면 수를 내지 않고 `not_compared`가 된다.
+- `-traces langfuse`는 보관 기간이 지난 날을 가려내지 않는다. 지워진 trace는 `mismatch`나 `silent`로 나온다.
 - 그날 호출 기록 파일이 없으면 수집 실패로 보므로, 호출형 봇(`min_runs: 0`)만 있어 아무 일도 없는 날에도 실패가 난다. 운영 뒤 거짓 경보가 잦으면 다시 정한다.
 - 저널이 WAL 모드로 쓰이는 중일 때의 읽기 전용 열기(복사본으로만 확인), 저널 자동 복사.
 - 예약 실행·알림, 봇 쪽 `callog.Append` 연동, 회사 Langfuse 대사(#2 결정 뒤), 자체 운영 v3 지원.

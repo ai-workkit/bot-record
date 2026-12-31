@@ -256,3 +256,67 @@ func TestRetryAfterParse(t *testing.T) {
 		}
 	}
 }
+
+func proposed(id, start, metadata string) string {
+	return fmt.Sprintf(`{"id":%q,"traceId":"t","startTime":%q,"metadata":%s}`, id, start, metadata)
+}
+
+func TestProposedEvents(t *testing.T) {
+	const full = `{"attributes.bot.event":"proposed","attributes.bot.requested_by":"bot:ops","attributes.bot.proposal_recorded_at":"2026-12-22T01:00:00Z","attributes.bot.approvals":0}`
+	one := ProposedEvent{TraceID: "t", ID: "a", RequestedBy: "bot:ops", RecordedAt: "2026-12-22T01:00:00Z"}
+	two := one
+	two.ID = "b"
+	tests := []struct {
+		name    string
+		handler func(n int, w http.ResponseWriter, r *http.Request)
+		want    []ProposedEvent
+		wantErr string
+	}{
+		{"여러 페이지", func(n int, w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte([]string{
+				page("c1", proposed("a", "2026-12-22T01:00:00Z", full)), page("c2"), page("", proposed("b", "2026-12-22T02:00:00Z", full)),
+			}[n-1]))
+		}, []ProposedEvent{one, two}, ""},
+		{"같은 span을 두 번 받음", body(page("", proposed("a", "2026-12-22T01:00:00Z", full), proposed("a", "2026-12-22T01:00:00Z", full))), []ProposedEvent{one}, ""},
+		{"끝 시각은 넣지 않음", body(page("", proposed("a", "2026-12-23T00:00:00Z", full))), nil, ""},
+		{"두 속성이 없는 옛 기록", body(page("", proposed("a", "2026-12-22T01:00:00Z", `{"attributes.bot.event":"proposed"}`))),
+			[]ProposedEvent{{TraceID: "t", ID: "a"}}, ""},
+		{"filter를 모르는 Langfuse", body(page("", proposed("a", "2026-12-22T01:00:00Z", `{"attributes.bot.event":"signed"}`))), nil, "proposed가 아닌"},
+		{"metadata가 없는 응답", body(page("", `{"id":"a","traceId":"t","startTime":"2026-12-22T01:00:00Z"}`)), nil, "proposed가 아닌"},
+		{"문자열이 아닌 값", body(page("", proposed("a", "2026-12-22T01:00:00Z", `{"attributes.bot.event":"proposed","attributes.bot.requested_by":7}`))), nil, "해석 실패"},
+		{"id가 없음", body(page("", proposed("", "2026-12-22T01:00:00Z", full))), nil, "id가 없는"},
+		{"페이지 상한", body(page("next", proposed("a", "2026-12-22T01:00:00Z", full))), nil, "페이지 3개를 넘음"},
+		{"둘째 페이지 실패", func(n int, w http.ResponseWriter, _ *http.Request) {
+			if n > 1 {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			_, _ = w.Write([]byte(page("c1", proposed("a", "2026-12-22T01:00:00Z", full))))
+		}, nil, "422"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, reqs := serve(t, tt.handler)
+			got, err := c.ProposedEvents(context.Background(), from, to)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) || got != nil {
+					t.Fatalf("got %v, %v", got, err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+			q := (*reqs)[0].URL.Query()
+			for key, want := range map[string]string{
+				"fromStartTime": "2026-12-22T00:00:00Z", "toStartTime": "2026-12-23T00:00:00Z", "fields": "core,metadata", "limit": "1000",
+				"isRootObservation": "", // 제안한 봇의 span 아래에 붙은 기록이다
+				"filter":            `[{"type":"stringObject","column":"metadata","key":"attributes.bot.event","operator":"=","value":"proposed"}]`,
+			} {
+				if q.Get(key) != want {
+					t.Errorf("%s = %q, 기대 %q", key, q.Get(key), want)
+				}
+			}
+		})
+	}
+}
