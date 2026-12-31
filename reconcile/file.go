@@ -50,25 +50,34 @@ func (f FileTraces) CountTraces(_ context.Context, d Day) (map[string]int, error
 }
 
 // FileOntology는 {"day":"2026-12-22","bot_runs":{"review-bot":5},"proposals":{"review-bot":1}} 모양의 JSON에서
-// 온톨로지 객체 수를 읽는다. 온톨로지에 하루 수를 세는 경로가 생기기 전과 테스트에서 쓴다.
+// 온톨로지 객체 수를 읽는다. 온톨로지에 닿을 수 없는 곳과 테스트에서 쓴다. 바로 물을 때는 OntologyAPI를 쓴다.
 type FileOntology struct{ Path string }
 
 // CountOntology는 파일의 BotRun 수와 Proposal 수를 돌려준다. 두 값 중 하나라도 없으면 오류다.
 func (f FileOntology) CountOntology(_ context.Context, d Day) (OntologyCounts, error) {
+	name := "온톨로지 수 파일"
+	raw, err := os.ReadFile(f.Path)
+	if err != nil {
+		return OntologyCounts{}, fmt.Errorf("%s 읽기: %w", name, err)
+	}
+	return parseOntology(name, f.Path, raw, d)
+}
+
+// parseOntology는 파일과 API가 같이 쓰는 모양을 읽는다.
+func parseOntology(name, path string, raw []byte, d Day) (OntologyCounts, error) {
 	var in struct {
 		Day       string          `json:"day"`
 		BotRuns   map[string]*int `json:"bot_runs"`
 		Proposals map[string]*int `json:"proposals"`
 	}
-	name := "온톨로지 수 파일"
-	if err := readCountFile(name, f.Path, &in); err != nil {
+	if err := parseCounts(name, path, raw, &in); err != nil {
 		return OntologyCounts{}, err
 	}
-	runs, err := checkCounts(name, f.Path, "bot_runs", in.Day, d, in.BotRuns)
+	runs, err := checkCounts(name, path, "bot_runs", in.Day, d, in.BotRuns)
 	if err != nil {
 		return OntologyCounts{}, err
 	}
-	proposals, err := checkCounts(name, f.Path, "proposals", in.Day, d, in.Proposals)
+	proposals, err := checkCounts(name, path, "proposals", in.Day, d, in.Proposals)
 	if err != nil {
 		return OntologyCounts{}, err
 	}
@@ -85,18 +94,18 @@ func (f FileProposed) CountProposed(_ context.Context, d Day) (map[string]int, e
 		Proposed map[string]*int `json:"proposed"`
 	}
 	name := "proposed 사건 수 파일"
-	if err := readCountFile(name, f.Path, &in); err != nil {
+	raw, err := os.ReadFile(f.Path)
+	if err != nil {
+		return nil, fmt.Errorf("%s 읽기: %w", name, err)
+	}
+	if err := parseCounts(name, f.Path, raw, &in); err != nil {
 		return nil, err
 	}
 	return checkCounts(name, f.Path, "proposed", in.Day, d, in.Proposed)
 }
 
-// readCountFile은 JSON 파일 하나를 v로 읽는다. 모르는 필드, 겹친 키, 뒤에 붙은 글은 오류다.
-func readCountFile(name, path string, v any) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("%s 읽기: %w", name, err)
-	}
+// parseCounts는 JSON 하나를 v로 읽는다. 모르는 필드, 겹친 키, 뒤에 붙은 글은 오류다.
+func parseCounts(name, path string, raw []byte, v any) error {
 	if err := jsonv2.Unmarshal(raw, v, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return fmt.Errorf("%s %s: %w", name, path, err)
 	}

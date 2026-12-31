@@ -43,7 +43,7 @@
 | `otelrecord/` | `record.Run`을 OTel span 트리로 기록, GenAI·Langfuse 속성 이름 대응, traceparent 전파 | 코드 |
 | `cmd/botrecord-emit` | JSON 실행 기록 한 건을 OTLP HTTP/protobuf로 보냄. 송신 오류는 종료 코드 1, 입력·검사 오류는 2. `-batch`는 JSON Lines 여러 건을 다시 보내도 겹치지 않게 보내고, 보내지 못한 줄이 있으면 1 | 코드 |
 | `deploy/collector/` | 로컬 확인용 OTel Collector 설정(OTLP HTTP 수신, debug 출력) | 코드 |
-| `reconcile/` | 일일 대사: 불일치, 침묵, 등록 안 된 봇, 수집 멈춤, 온톨로지 `BotRun`·`Proposal` 수 불일치 | 코드 |
+| `reconcile/` | 일일 대사: 불일치, 침묵, 등록 안 된 봇, 수집 멈춤, 온톨로지 `BotRun`·`Proposal` 수 불일치(파일이나 온톨로지 API) | 코드 |
 | `deploy/reconcile/expect.json` | 일일 대사의 운영 기대 봇 목록 | 설정 |
 | `langfuse/` | Langfuse 공개 API 클라이언트. Observations v2 조회(`reconcile-daily -traces langfuse`)와 Score 쓰기(`botrecord-score`) | 코드 |
 | `langfuse/langfusetest/` | 테스트용 가짜 Langfuse. 봇 저장소의 테스트도 씀 | 코드 |
@@ -65,6 +65,9 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FIL
 go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces langfuse [-day YYYY-MM-DD] [-json]
 # 온톨로지 대사까지. 위 두 명령 어느 쪽에나 붙인다
 go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FILE -ontology-file FILE -proposed-file FILE
+# 온톨로지 수를 파일 대신 API로 받는다
+go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FILE \
+  -ontology-url https://ontology.example -ontology-key-file KEYFILE -proposed-file FILE
 ```
 
 - 하루는 UTC `[00:00Z, 다음 날 00:00Z)`. `-day` 기본값은 UTC 기준 어제
@@ -83,15 +86,15 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FIL
 
 | 비교 | 기록 쪽(`records`) | 온톨로지 쪽(`objects`) | 다르면 |
 |---|---|---|---|
-| 실행 | trace 수(`-traces`) | `BotRun` 수(`-ontology-file`의 `bot_runs`) | `bot_run_mismatch` |
-| 제안 | `proposed` 사건 수(`-proposed-file`의 `proposed`) | `Proposal` 수(`-ontology-file`의 `proposals`) | `proposal_mismatch` |
+| 실행 | trace 수(`-traces`) | `BotRun` 수(`-ontology-file`이나 `-ontology-url`의 `bot_runs`) | `bot_run_mismatch` |
+| 제안 | `proposed` 사건 수(`-proposed-file`의 `proposed`) | `Proposal` 수(같은 곳의 `proposals`) | `proposal_mismatch` |
 
 ```json
 {"day":"2026-12-22","bot_runs":{"review-bot":5},"proposals":{"review-bot":1}}
 {"day":"2026-12-22","proposed":{"review-bot":1}}
 ```
 
-- 두 파일은 함께 준다. 하나만 주면 종료 코드 2. 둘 다 주지 않으면 온톨로지 대사를 하지 않고 출력도 전과 같다
+- 온톨로지 수와 `-proposed-file`은 함께 준다. 한쪽만 주면 종료 코드 2. 둘 다 주지 않으면 온톨로지 대사를 하지 않고 출력도 전과 같다
 - 봇 이름은 `bot.id`다. `bot:` 접두사를 붙이지 않는다
 - `proposed`는 사건을 남긴 `bot-approval`이 아니라 제안한 봇으로 센다
 - `proposals`에는 접수되지 않은 `refused` 제안을 넣지 않는다. 이런 제안에는 `proposed` 사건이 없다
@@ -99,6 +102,29 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FIL
 - 양쪽에 모두 없는 봇은 보고하지 않는다. 돌아야 하는 봇이 돌지 않은 것은 `min_runs`가 잡는다
 - 파일이 없거나 깨졌거나 날짜가 다르면 그 비교를 `not_compared`로 올리고 종료 코드 1. 필드가 빠지거나 값이 `null`인 것도 오류다. 하나도 없는 날은 `{}`로 적는다
 - 문제는 JSON의 `ontology_problems`에 적는다. 대사했는데 문제가 없으면 빈 배열, 대사하지 않았으면 필드가 없다
+
+#### 온톨로지에 바로 묻기
+
+- `-ontology-url`은 온톨로지의 `GET /v1/daily-counts?day=…`를 부른다. 응답은 `-ontology-file`과 같은 모양이고 같은 검사를 거친다. 두 옵션을 함께 주면 종료 코드 2
+- `bot-approval`의 `reqauth`로 서명한다. 호출자 이름은 `bot-record`. 온톨로지의 키 파일에 같은 이름과 키가 있어야 한다
+- 키(16진 64자)는 `-ontology-key-file`의 파일로만 받는다. 키, 키 파일의 경로, 응답 본문은 출력하지 않는다. 온톨로지가 문서에 적은 `code`만 옮긴다
+- 평문 http는 루프백 주소에만 허용한다. 리다이렉트는 따라가지 않는다
+- 받은 수로 읽는 것은 그날의 날짜가 적힌 200뿐이다. 나머지는 불일치가 아니라 `not_compared`이고 이유는 `error` 줄에 나온다. 종료 코드는 둘 다 1
+
+| 응답 | 할 일 |
+|---|---|
+| 409 `day_not_countable` | 끝나지 않은 날이거나 보관 기간(13개월)이 지난 날. 날짜를 확인한다. 다시 불러도 같다 |
+| 401 `unauthorized` | 키와 두 기계의 시계를 확인한다. 5분 넘게 어긋나도 거부된다 |
+| 503 `daily_counts_unavailable`, 연결 실패 | 다시 부른다. 자동으로 다시 부르지는 않는다 |
+| 다른 날짜, 모르는 필드, 64KiB를 넘는 응답 | 주소와 온톨로지의 버전을 확인한다 |
+
+#### 언제 돌리나
+
+- 자정(UTC) 직후에는 돌리지 않는다. 온톨로지는 끝난 날이면 아직 오지 않은 span이 있어도 200으로 답하므로 없는 불일치가 나온다
+- 루트 span은 실행이 끝나야 나가는데 수는 시작한 날에 세어진다. 23:59에 시작해 1시간 걸린 실행은 00:59 뒤에야 들어온다
+- 하루가 끝난 뒤 가장 오래 걸리는 실행의 제한 시간에 Collector가 다시 보내는 시간을 더한 만큼 기다린다. 잰 값이 없으므로 03:00Z(한국 12시)로 시작해 보고 고친다
+- `-day`를 주지 않으면 UTC 기준 어제라 03:00Z와 23:59Z 사이에 돌리면 막 끝난 날을 본다
+- 불일치가 나오면 몇 시간 뒤 같은 `-day`로 다시 돌린다. 사라지면 늦게 온 것이고 남으면 빠진 것이다
 
 ## 로컬 Collector 확인
 
@@ -157,6 +183,8 @@ go test -race ./...
 - `bot.config_hash`·`bot.input_source`·`bot.human_review_ms` 검사, 교정 판정(`CorrectedWithin`), 평균·중앙값·최댓값 출력의 단위 테스트(고정 데이터).
 - 응답 없는 수신기에 span 3000개를 보낼 때 `Emit`의 상한, 상한 뒤 남은 span을 끝내지 않는 것, `botrecord-emit` 종료 코드 1, 숫자가 든 규약 이름 검사의 단위 테스트.
 - 온톨로지 대사의 단위 테스트(고정 파일). 가드(한쪽에만 있는 봇, 수 없음과 0의 구분, 수집 실패 시 비교하지 않음, 등록 안 된 봇, 날짜·빠진 필드·`null`·음수·겹친 키 거부, 두 파일 함께, 온톨로지 파일이 없을 때 전과 같은 출력)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
+- 온톨로지 API로 받는 대사의 단위 테스트(가짜 서버). 가드(서명과 호출자, 200만 받음, 날짜, 모르는 필드, 응답 상한, 잘린 응답, 리다이렉트, 평문 원격 주소, 빈 키, 옵션 조합, 키와 본문을 출력하지 않음)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
+- 임시 Postgres 18.7에 붙인 온톨로지의 실제 핸들러(`DailyCounts`)에 `reconcile-daily`를 돌려 일치(종료 코드 0), `BotRun` 하나 모자람, 오늘과 2년 전(409), 다른 키(401), DB 끊김(503)을 봤다.
 - Langfuse 세션, 버전, 환경, 비용 속성의 단위 테스트(있음과 없음, 환경 이름 형식, 대사의 수가 그대로임). 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 이름과 처리는 Langfuse 4.98.0 소스로 확인했다.
 - `botrecord-emit -batch`와 정해진 trace id·span id의 단위 테스트. 두 번 보내기, 응답만 실패한 뒤 이어서 보내기, 지난 시각, 틀린 줄을 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - `schema/`, `langfuse/` Score 쓰기, `cmd/botrecord-score`의 단위 테스트. 같은 파일을 두 번 보내기, 바뀐 판정, 거부하는 줄 열네 가지, 일부 실패 뒤 다시 보내기를 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
@@ -168,7 +196,8 @@ go test -race ./...
 - 실제 Langfuse에서 세션, 버전, 환경, 비용이 화면에 나오는지. `bot-deploy`의 `tests/obs-live.sh`에서 `botrecord-emit` 판을 올리면 CI에서 볼 수 있다.
 - 실제 Langfuse에 같은 기록을 두 번 보낸 뒤 화면의 단계와 비용이 합쳐지는 데 걸리는 시간. 테이블의 키만 4.98.0 소스로 확인했다.
 - 실제 Langfuse에 Score 보내기. 요청 형식과 저장 키만 4.98.0 소스로 확인했다.
-- 실제 온톨로지와 `proposed` 사건의 대사. 온톨로지에 하루 수를 세는 경로가 없고 `proposed` 사건을 봇별로 세는 코드도 없어 파일로만 받는다.
+- 배포된 온톨로지와의 대사. 키 등록과 네트워크 허용은 배포 쪽 일이다.
+- `proposed` 사건을 봇별로 세는 코드가 없어 `-proposed-file`로만 받는다.
 - 자정에 걸친 제안. 온톨로지에 기록한 시각과 게이트가 접수한 시각이 다른 날이면 양쪽 날에 불일치가 난다.
 - 그날 호출 기록 파일이 없으면 수집 실패로 보므로, 호출형 봇(`min_runs: 0`)만 있어 아무 일도 없는 날에도 실패가 난다. 운영 뒤 거짓 경보가 잦으면 다시 정한다.
 - 저널이 WAL 모드로 쓰이는 중일 때의 읽기 전용 열기(복사본으로만 확인), 저널 자동 복사.

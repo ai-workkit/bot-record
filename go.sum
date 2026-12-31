@@ -1,3 +1,5 @@
+github.com/ai-workkit/bot-approval v0.0.0-20261231072124-887d51f1f4b3 h1:agmamoVhDDCTPxVt5lpRMWx5ERiZK5M7mUl+8rrS3Cs=
+github.com/ai-workkit/bot-approval v0.0.0-20261231072124-887d51f1f4b3/go.mod h1:Tjf/SVr6RDzcrTHKLmejeOeFYg1qlXqKvhG8FA0CSUU=
 github.com/cenkalti/backoff/v7 v7.0.3 h1:oJlXCmDgfNcGYViwioz1cZ1kHebejP4OLfJ/gqMQVWA=
 github.com/cenkalti/backoff/v7 v7.0.3/go.mod h1:qcKBGwsu4hpxHtQ8tWYsQ+ifzx2+sS+Xx/3jfe30lI8=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
