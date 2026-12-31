@@ -108,6 +108,7 @@ go run ./cmd/botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service b
 # Collector 출력에서 bot.id, gen_ai.operation.name, execute_tool 자식 span 확인
 ```
 
+- `-environment local`처럼 Langfuse 환경 이름을 붙일 수 있다. 비우면 보내지 않고 Langfuse가 `default`로 저장한다. 대사는 환경을 나눠 세지 않는다
 - 엔드포인트는 경로까지 적는다. 평문 `http`는 루프백 주소에만 허용한다.
 - 인증 헤더는 명령줄 인자로 받지 않고 `OTEL_EXPORTER_OTLP_TRACES_HEADERS`로 넘긴다.
 - `otlptracehttp`는 송신 실패(4xx·연결 거부)를 `Shutdown` 반환값으로 알리지 않고 전역 오류 처리기로만 보고한다
@@ -142,11 +143,13 @@ go test -race ./...
 - `bot.config_hash`·`bot.input_source`·`bot.human_review_ms` 검사, 교정 판정(`CorrectedWithin`), 평균·중앙값·최댓값 출력의 단위 테스트(고정 데이터).
 - 응답 없는 수신기에 span 3000개를 보낼 때 `Emit`의 상한, 상한 뒤 남은 span을 끝내지 않는 것, `botrecord-emit` 종료 코드 1, 숫자가 든 규약 이름 검사의 단위 테스트.
 - 온톨로지 대사의 단위 테스트(고정 파일). 가드(한쪽에만 있는 봇, 수 없음과 0의 구분, 수집 실패 시 비교하지 않음, 등록 안 된 봇, 날짜·빠진 필드·`null`·음수·겹친 키 거부, 두 파일 함께, 온톨로지 파일이 없을 때 전과 같은 출력)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
+- Langfuse 세션, 버전, 환경, 비용 속성의 단위 테스트(있음과 없음, 환경 이름 형식, 대사의 수가 그대로임). 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 이름과 처리는 Langfuse 4.98.0 소스로 확인했다.
 - 30일·90일 창 경계와 `DecodeRun`의 잘못된 UTF-8·짝 없는 서로게이트 거부. 창 길이를 바꾸거나 거부를 빼면 테스트가 실패하는지도 확인했다.
 
 ### 못 한 것
 
 - 30일·90일 되돌림·후속 수정 수집과 score를 남기는 재채점 작업, 실행 기록에 설정 해시를 채우는 코드(판정 함수만 있음). 호출처와 해시 계산 방법은 [설계](docs/design/correction-and-config-hash.md).
+- 실제 Langfuse에서 세션, 버전, 환경, 비용이 화면에 나오는지. `bot-deploy`의 `tests/obs-live.sh`에서 `botrecord-emit` 판을 올리면 CI에서 볼 수 있다.
 - 실제 온톨로지와 `proposed` 사건의 대사. 온톨로지에 하루 수를 세는 경로가 없고 `proposed` 사건을 봇별로 세는 코드도 없어 파일로만 받는다.
 - 자정에 걸친 제안. 온톨로지에 기록한 시각과 게이트가 접수한 시각이 다른 날이면 양쪽 날에 불일치가 난다.
 - 그날 호출 기록 파일이 없으면 수집 실패로 보므로, 호출형 봇(`min_runs: 0`)만 있어 아무 일도 없는 날에도 실패가 난다. 운영 뒤 거짓 경보가 잦으면 다시 정한다.

@@ -16,6 +16,10 @@ const (
 
 	lfTraceName       = "langfuse.trace.name"
 	lfObservationType = "langfuse.observation.type"
+	lfSessionID       = "langfuse.session.id"
+	lfVersion         = "langfuse.version"
+	lfCostDetails     = "langfuse.observation.cost_details"
+	lfEnvironment     = "langfuse.environment" // 리소스 속성
 
 	lfAgent      = "agent"
 	lfTool       = "tool"

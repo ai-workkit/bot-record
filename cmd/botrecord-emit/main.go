@@ -31,6 +31,7 @@ func run(ctx context.Context, args []string, timeout time.Duration, stdin io.Rea
 	fs.SetOutput(stderr)
 	endpoint := fs.String("endpoint", "", "OTLP HTTP traces 주소(경로 포함). 인증 헤더는 OTEL_EXPORTER_OTLP_TRACES_HEADERS로 넘김")
 	service := fs.String("service", "", "service.name")
+	environment := fs.String("environment", "", "Langfuse 환경 이름. 예: local. 비면 보내지 않음")
 	traceparent := fs.String("traceparent", "", "W3C traceparent. 있으면 그 trace 아래에 붙음")
 	external := fs.String("external", "", "사내 밖 모델 제공자 이름(쉼표로 구분)")
 	if err := fs.Parse(args); err != nil {
@@ -54,7 +55,7 @@ func run(ctx context.Context, args []string, timeout time.Duration, stdin io.Rea
 		say(stderr, "%v\n", err)
 		return 2
 	}
-	tp, err := otelrecord.NewProvider(ctx, otelrecord.ExportConfig{EndpointURL: *endpoint, ServiceName: *service})
+	tp, err := otelrecord.NewProvider(ctx, otelrecord.ExportConfig{EndpointURL: *endpoint, ServiceName: *service, Environment: *environment})
 	if err != nil {
 		say(stderr, "%v\n", err)
 		return 2

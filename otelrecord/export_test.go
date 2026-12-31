@@ -154,9 +154,10 @@ func TestNewProvider_Rejects(t *testing.T) {
 
 // collector는 OTLP protobuf 본문을 해석해 span을 모으는 가짜 수신기다.
 type collector struct {
-	url   string
-	mu    sync.Mutex
-	spans []*tracepb.Span
+	url      string
+	mu       sync.Mutex
+	spans    []*tracepb.Span
+	resource []*commonpb.KeyValue // 마지막 요청의 리소스 속성
 }
 
 // newCollector는 resp를 응답 본문으로 돌려주는 수신기를 띄운다.
@@ -176,6 +177,7 @@ func newCollector(t *testing.T, resp *coltracepb.ExportTraceServiceResponse) *co
 		}
 		c.mu.Lock()
 		for _, rs := range req.ResourceSpans {
+			c.resource = rs.Resource.GetAttributes()
 			for _, ss := range rs.ScopeSpans {
 				c.spans = append(c.spans, ss.Spans...)
 			}

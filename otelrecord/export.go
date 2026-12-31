@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -13,6 +15,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
+
+var environmentName = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
 
 // ExportConfig는 OTLP HTTP/protobuf 내보내기 설정이다.
 type ExportConfig struct {
@@ -23,7 +27,10 @@ type ExportConfig struct {
 	Headers        map[string]string
 	ServiceName    string // 필수
 	ServiceVersion string
-	Timeout        time.Duration // 0이면 라이브러리 기본값
+	// Environment는 Langfuse의 환경 이름이다. 예: production, local. 비면 보내지 않고 Langfuse가 default로 둔다.
+	// 소문자, 숫자, -, _ 1~40자이고 langfuse로 시작할 수 없다.
+	Environment string
+	Timeout     time.Duration // 0이면 라이브러리 기본값
 }
 
 // NewProvider는 OTLP HTTP/protobuf exporter를 단 TracerProvider를 만든다.
@@ -41,6 +48,10 @@ func NewProvider(ctx context.Context, c ExportConfig) (*sdktrace.TracerProvider,
 	if err := checkEndpoint(c.EndpointURL); err != nil {
 		return nil, err
 	}
+	// Langfuse는 형식이 틀린 이름을 알리지 않고 default로 저장하므로 여기서 거부한다.
+	if c.Environment != "" && (!environmentName.MatchString(c.Environment) || strings.HasPrefix(c.Environment, "langfuse")) {
+		return nil, fmt.Errorf("환경 이름은 소문자, 숫자, -, _ 1~40자이고 langfuse로 시작할 수 없음: %q", c.Environment)
+	}
 	opts := []otlptracehttp.Option{otlptracehttp.WithEndpointURL(c.EndpointURL)}
 	if c.Headers != nil {
 		opts = append(opts, otlptracehttp.WithHeaders(c.Headers))
@@ -55,6 +66,9 @@ func NewProvider(ctx context.Context, c ExportConfig) (*sdktrace.TracerProvider,
 	attrs := []attribute.KeyValue{attribute.String("service.name", c.ServiceName)}
 	if c.ServiceVersion != "" {
 		attrs = append(attrs, attribute.String("service.version", c.ServiceVersion))
+	}
+	if c.Environment != "" {
+		attrs = append(attrs, attribute.String(lfEnvironment, c.Environment))
 	}
 	res := resource.NewSchemaless(attrs...)
 	limits := sdktrace.NewSpanLimits()

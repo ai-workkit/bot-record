@@ -25,6 +25,7 @@
 | OTel GenAI 규약 | `semantic-conventions-genai` v0.1.0(2026-11-21) | Development(실험) | https://github.com/open-telemetry/semantic-conventions-genai/tree/v0.1.0/docs/gen-ai |
 | OTel Go SDK, `otlptracehttp` | v1.48.0 | `go.mod`에 고정 | https://github.com/open-telemetry/opentelemetry-go/tree/v1.48.0 |
 | OTLP protobuf Go 타입 | `go.opentelemetry.io/proto/otlp` v1.11.0 | 테스트에서만 import | https://github.com/open-telemetry/opentelemetry-proto-go |
+| Langfuse | 4.98.0(커밋 `9daae4bb`). `ai-workkit/bot-deploy` 차트와 Compose가 고정한 판 | 속성 이름과 처리의 기준 | https://github.com/langfuse/langfuse/tree/v4.98.0 |
 | OTel Collector | `otel/opentelemetry-collector:0.167.0` | 로컬 확인용 이미지 | https://github.com/open-telemetry/opentelemetry-collector/releases/tag/v0.167.0 |
 
 - 2026-12-22에 v0.1.0이 유일한 릴리스임을 확인. `gen_ai.*` 속성은 모두 Development, 함께 쓰는 `error.type`은 Stable
@@ -101,6 +102,7 @@ type ExportConfig struct {
 	Headers        map[string]string
 	ServiceName    string
 	ServiceVersion string
+	Environment    string // Langfuse 환경 이름. 비면 보내지 않음(#42)
 	Timeout        time.Duration
 }
 
@@ -111,7 +113,7 @@ func TraceParent(sc trace.SpanContext) string
 ```
 
 ```sh
-botrecord-emit -endpoint URL -service NAME [-traceparent TP] [-external a,b] < run.json
+botrecord-emit -endpoint URL -service NAME [-environment ENV] [-traceparent TP] [-external a,b] < run.json
 ```
 
 ### span 형식
@@ -127,6 +129,7 @@ botrecord-emit -endpoint URL -service NAME [-traceparent TP] [-external a,b] < r
 - `record`의 속성은 `renamed` 표를 거쳐 모두 실음. v0.1.0에서는 이름이 같아 표가 비어 있음
 - 값 타입: 문자열, 참거짓, 정수, 실수. 그 밖은 오류
 - 부모가 없는 루트에만 `langfuse.trace.name`을 넣음
+- Langfuse의 세션, 버전, 환경, 비용은 아래 「#42」 절
 - 루트의 `failure`와 `timeout`, 도구 단계의 `error`는 상태 Error와 `error.type`을 남김. `undecidable`과 `empty`는 상태를 두지 않음
 - 시작과 끝 시각은 입력 값 그대로 씀
 - 같은 키가 입력과 변환 양쪽에 있으면 변환이 넣은 값이 남음
@@ -185,7 +188,7 @@ return sdktrace.NewTracerProvider(
 | 검사 실패(필수 속성, 원문 키, 시각, 고객 데이터와 외부 모델) | `Emit`이 오류를 돌려주고 span을 시작하지 않음 | 2 |
 | 깨진 JSON, 옵션 누락 | 해당 없음 | 2 |
 | 깨진 `traceparent` | `ContextWithTraceParent`가 오류. 새 trace를 만들지 않음 | 2 |
-| 서비스 이름 없음, 경로 없는 주소, 루프백 밖 평문 http | `NewProvider`가 오류 | 2 |
+| 서비스 이름 없음, 경로 없는 주소, 루프백 밖 평문 http, 형식이 틀린 환경 이름 | `NewProvider`가 오류 | 2 |
 | 4xx 응답, 연결 거부 | 전역 오류 처리기로 보고 | 1 |
 | 수신기가 일부 거부(`partial_success`) | 전역 오류 처리기로 보고 | 1 |
 | `Shutdown` 시간 초과 | `Shutdown`이 `context.DeadlineExceeded`를 돌려줌 | 1 |
@@ -303,3 +306,57 @@ docker rm -f bot-record-col
 - Langfuse 문서가 v4의 실시간 표시용으로 안내하는 `x-langfuse-ingestion-version: 4` 헤더의 효과[미확인]. 필요하면 `OTEL_EXPORTER_OTLP_TRACES_HEADERS`로 넘기며 코드는 바꾸지 않음
 - 소비 저장소는 `bot-record` v0.1.1 태그를 씀. 이번 변경은 새 태그를 내고 각 저장소가 판을 올려야 반영됨. 태그 발행은 이 이슈 밖
 - `bot-approval`은 자기 tracer를 `Emit`에 넘김. 그 TracerProvider의 샘플러와 대기열에는 `NewProvider`의 설정이 적용되지 않음
+
+## #42 Langfuse의 세션, 버전, 환경, 비용
+
+- 공식 문서의 속성 표(https://langfuse.com/integrations/native/opentelemetry, 2026-12-31 확인)와 4.98.0 소스로 이름을 정함
+- 이름은 `otelrecord/semconv.go`에만 둠
+
+| 속성 | 자리 | 값 | 없을 때 |
+|---|---|---|---|
+| `langfuse.version` | 루트와 모든 단계 | `bot.version` 그대로 | 필수 속성이라 늘 있음 |
+| `langfuse.session.id` | 루트와 모든 단계 | `bot.channel_id`와 `bot.thread_id`를 NUL로 이은 SHA-256의 앞 32자 | `bot.thread_id`가 없거나 비면 보내지 않음 |
+| `langfuse.observation.cost_details` | `bot.cost_usd`가 있는 단계 | `{"total": 비용}`. 소수 아홉째 자리에서 반올림 | 보내지 않음. Langfuse가 등록된 모델 단가로 계산 |
+| `langfuse.environment` | 리소스 | `ExportConfig.Environment`, `botrecord-emit -environment` | 보내지 않음. Langfuse가 `default`로 저장 |
+
+근거(모두 4.98.0)
+
+- 이름: [`attributes.ts`](https://github.com/langfuse/langfuse/blob/v4.98.0/packages/shared/src/server/otel/attributes.ts). 읽는 순서와 처리: [`OtelIngestionProcessor.ts`](https://github.com/langfuse/langfuse/blob/v4.98.0/packages/shared/src/server/otel/OtelIngestionProcessor.ts)의 `extractSessionId`, `extractVersion`, `extractEnvironment`, `extractCostDetails`
+- 세션, 버전, 비용을 span마다 읽어 저장함. 루트에만 넣으면 단계의 토큰과 비용이 세션이나 버전으로 거를 때 빠지므로 모든 span에 넣음. 공식 문서도 모든 span에 넣기를 권함
+- 받은 비용이 있으면 0이어도 모델 단가로 계산하지 않음([`calculateModelUsageCosts.ts`](https://github.com/langfuse/langfuse/blob/v4.98.0/packages/shared/src/server/pricing-tiers/calculateModelUsageCosts.ts))
+- 환경 이름은 소문자로 바꾸고 앞의 `langfuse`를 떼고 40자로 자른 뒤 `[a-z0-9-_]`가 아니면 `default`로 저장함. 오류를 알리지 않음([`types.ts`](https://github.com/langfuse/langfuse/blob/v4.98.0/packages/shared/src/server/ingestion/types.ts)). 그래서 `NewProvider`가 형식을 먼저 검사해 거부함
+
+정한 것
+
+- 세션 id는 해시로 보냄
+  - Slack의 스레드 id는 방 안에서만 유일해 방 id를 함께 넣어야 함. 이은 원문 대신 길이와 글자가 일정한 해시를 씀
+  - Collector가 스레드 id를 개인정보로 보고 가리면 서로 다른 스레드가 `****` 한 세션으로 합쳐짐. 해시는 가림 형식에 걸리지 않음
+  - 원래 값은 지금처럼 `bot.channel_id`, `bot.thread_id`로 나감. 해시가 감추는 것은 아님
+- 요청자 id(`bot.on_behalf_of`)는 Langfuse의 사용자 칸(`langfuse.user.id`)으로 보내지 않음
+- 비용은 단계에서만 보냄. 루트의 `bot.cost_usd`는 단계의 합이라 함께 보내면 두 번 더해짐. 루트가 `invoke_agent`면 Langfuse도 같은 이유로 비용을 읽지 않음. 단계 없이 루트에만 비용이 있는 실행은 Langfuse 비용 칸이 빔
+- 비용의 반올림: `0.5542320000000001` 같은 소수는 `bot-deploy` Collector의 카드번호 형식에 걸려 `****`가 되고 JSON이 깨져 비용이 빠짐. 백만 토큰당 3달러와 15달러 단가로 만든 비용 100만 개에서 15,433개가 걸렸고 반올림한 뒤에는 0개
+- 환경은 span이 아니라 리소스에 둠. 같은 `NewProvider`를 쓰는 다른 span(예: `bot-runtime` 관문)에도 붙음
+
+대사
+
+- `langfuse.RootTraceCounts`는 루트의 `traceName`과 `traceId`만 보고 환경으로 거르지 않음. 네 속성은 루트의 수, 이름, trace ID를 바꾸지 않음
+- 그래서 환경을 `local`로 나눠도 같은 프로젝트에 보낸 시험 실행은 대사에 계속 들어감. 대사에서 빼려면 프로젝트를 나눠야 함
+
+`bot-deploy` Collector의 가림(`compose/obs/otel-collector.yaml`, `main` 495d034)을 읽고 형식에 대어 본 결과
+
+- 속성 이름 넷은 이름 형식과 값 형식에 걸리지 않고, 다른 이름이 가려져 영문 이름만 남기는 경우에도 남음
+- 리소스 속성은 `groupbyattrs`를 거쳐도 남음
+- Collector 설정은 고칠 것이 없음
+
+안전장치와 테스트
+
+| 안전장치 | 빼면 실패하는 테스트 |
+|---|---|
+| 모든 span에 버전 | `TestEmit_Version` |
+| 스레드가 있을 때만 세션, 방 id 포함 | `TestEmit_Session`, `TestSessionID_ChannelMatters` |
+| 단계에서만 비용, 반올림, JSON으로 적을 수 없는 값 거부 | `TestEmit_Cost` |
+| 요청자 id를 사용자 칸에 넣지 않음 | `TestEmit_NoUserID` |
+| 환경이 비면 속성 없음, 형식 검사 | `TestNewProvider_Environment`, `TestNewProvider_RejectsEnvironment` |
+| 대사의 수가 그대로임 | `TestLangfuseTraces_IgnoresLangfuseAttributes` |
+
+확인 못 한 것: 실제 Langfuse 화면의 세션, 버전, 환경, 비용. `bot-deploy`의 `tests/obs-live.sh`가 쓰는 `botrecord-emit` 판을 올리면 CI에서 볼 수 있음
