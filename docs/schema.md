@@ -43,6 +43,7 @@
 | `finding_label` | Score | 참·등급 과대·거짓·중복·근거 부족·놓침(리뷰 지적 단위) |
 | `applied_before_merge`, `outdated_7d` | Score | 머지 전 반영, 7일 안 해당 줄 변경(자동) |
 | `human_rating`, `judge_score`, `judge_agreement` | Score | 사람 평가, 판정자 점수, 둘의 일치 |
+| `route_label` | Score | 메신저 업무 봇에서 사람이 고른 맞는 분기. 값은 `work-bot`의 분기 이름(이슈 조회, 위키 조회, 코드 조회, 되묻기) |
 | `helpful_reaction`, `intervention_should_not_have` | Score | 메신저 반응, 아침 재채점의 "끼지 말았어야 함" |
 | `answer_resolved`, `answer_misleading` | Score | 위키 골드셋 해결, 헛안내 |
 | `assignee_accepted`, `time_to_resolve_h` | Score | 추천 담당을 그대로 썼나, 처리 시간 |
