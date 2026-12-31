@@ -93,7 +93,10 @@ const SemconvGenAI = "semantic-conventions-genai v0.1.0"
 type Options struct {
 	ExternalProviders []string
 	Timeout           time.Duration // span 기록 대기 상한. 0 이하면 DefaultEmitTimeout(15초)
+	StableIDs         bool          // trace id와 span id를 실행에서 정해진 규칙으로 만듦(#43)
 }
+
+func StableTraceID(r record.Run) trace.TraceID // #43
 
 func Emit(ctx context.Context, tr trace.Tracer, r record.Run, opt Options) (trace.SpanContext, error)
 
@@ -114,6 +117,7 @@ func TraceParent(sc trace.SpanContext) string
 
 ```sh
 botrecord-emit -endpoint URL -service NAME [-environment ENV] [-traceparent TP] [-external a,b] < run.json
+botrecord-emit -endpoint URL -service NAME -batch [-from N] [-environment ENV] [-external a,b] < runs.jsonl
 ```
 
 ### span 형식
@@ -360,3 +364,45 @@ docker rm -f bot-record-col
 | 대사의 수가 그대로임 | `TestLangfuseTraces_IgnoresLangfuseAttributes` |
 
 확인 못 한 것: 실제 Langfuse 화면의 세션, 버전, 환경, 비용. `bot-deploy`의 `tests/obs-live.sh`가 쓰는 `botrecord-emit` 판을 올리면 CI에서 볼 수 있음
+
+## #43 실행 기록 여러 건을 겹치지 않게 보내기
+
+- `botrecord-emit -batch`는 JSON Lines를 한 줄씩 보냄. 한 줄을 내보내고 받는 쪽의 응답을 확인한 뒤 `line=<줄> trace_id=… span_id=…`를 stdout에 적고 다음 줄로 감
+- `-batch` 없이 한 건을 보내는 동작은 그대로임(무작위 id, 종료 코드 0/1/2)
+
+정한 것
+
+| 항목 | 정한 것 | 이유 |
+|---|---|---|
+| 같은 실행 | `bot.id`, `bot.repository`, `bot.task_key`, `bot.event_id`, 시작 시각(나노초)이 모두 같은 것 | 끝난 뒤 바뀌지 않는 값만 봄. 머지 커밋, 결과, 버전, 끝 시각이 바뀌어도 같은 trace |
+| trace id | 위 다섯을 NUL로 이은 SHA-256의 앞 16바이트(`StableTraceID`) | 보낸 기록을 따로 저장하지 않아도 다시 구할 수 있음 |
+| span id | 같은 해시와 순번(루트 0, 단계 1부터)의 SHA-256 앞 8바이트 | Langfuse는 trace id, span id, 시작 시각이 같은 행을 하나로 합침. trace id만 같으면 단계가 두 배가 됨 |
+| 켜는 방법 | `Options.StableIDs`. 기본은 꺼짐 | 이미 쓰는 봇의 동작을 바꾸지 않음 |
+| 정한 id를 쓰지 않는 tracer | `ErrStableIDs`. 아무 span도 내보내지 않음 | 모르고 넘어가면 다시 보낼 때 trace가 늘어남 |
+| 원격 부모가 있을 때 | trace id는 부모의 것, span id는 정해진 것 | trace를 잇는 규칙이 먼저임. `-batch`는 `-traceparent`와 함께 쓸 수 없음 |
+| 틀린 줄(형식, 검사) | 알리고 다음 줄로 감 | 다시 보내도 같은 결과라 나머지를 막지 않음 |
+| 송신 실패 | 멈추고 `-from <줄>`을 알림 | 다음 줄도 같은 이유로 실패함 |
+| 같은 파일에 같은 실행이 내용만 다르게 둘 | 뒤의 줄을 거부 | 보내면 두 실행의 단계가 한 trace에 섞임. 내용까지 같으면 그대로 보냄 |
+| 종료 코드 | 다 보냈으면 0, 보내지 못한 줄이 있으면 1, 옵션 오류 2 | |
+
+- 겹침을 막는 근거: Langfuse 4.98.0의 events 테이블은 `ReplacingMergeTree`이고 정렬 키가 프로젝트, 시작 시각(분), trace id, span id, 시작 시각임([`0039`, `0040` 마이그레이션](https://github.com/langfuse/langfuse/tree/v4.98.0/packages/shared/clickhouse/migrations/canonical)). 대사는 `traceId`를 중복 없이 세므로 합쳐지기 전에도 수가 같음
+
+한계
+
+- Langfuse가 합치는 일은 뒤에서 일어남. 다시 보낸 직후에는 읽는 화면에 따라 단계와 비용이 두 번 보일 수 있음
+- 다시 보낸 기록의 단계 수가 줄면 먼저 보낸 단계가 남음
+- 처음에 무작위 id로 보낸 실행(지금까지의 `Emit`)을 `-batch`로 다시 보내면 새 trace가 됨. 한 실행은 한 방법으로만 보냄
+- 보관 기간보다 오래된 시각의 실행은 받은 뒤 지워짐. 보내기 전에 받는 쪽의 보관 기간을 봄
+- 이미 대사를 마친 날의 실행을 보내면 그날의 trace 수가 늘어남. 그날을 다시 대사하면 호출 기록이 없는 만큼 불일치로 나옴
+
+안전장치와 테스트
+
+| 안전장치 | 빼면 실패하는 테스트 |
+|---|---|
+| 정해진 trace id와 span id | `TestStableTraceID`, `TestEmit_StableIDs`, `TestBatch_SendTwice` |
+| 기본은 무작위 id | `TestEmit_RandomIDsByDefault` |
+| 다른 tracer 거부, 원격 부모 유지 | `TestEmit_StableIDsNeedProvider`, `TestEmit_StableIDsKeepRemoteParent` |
+| 지난 시각 그대로 | `TestBatch_KeepsPastTimes` |
+| 송신 실패에서 멈추고 이어서 보냄 | `TestBatch_ResumeAfterFailure`, `TestBatch_FirstRequestFails` |
+| 틀린 줄 알림, 내용이 다른 같은 실행 거부 | `TestBatch_ReportsBadLines` |
+| 저널에 결말이 채워져도 같은 trace | `TestConvert_SameTraceAfterSettled` |

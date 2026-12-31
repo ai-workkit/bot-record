@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-workkit/bot-record/otelrecord"
 	"github.com/ai-workkit/bot-record/record"
 )
 
@@ -214,5 +215,19 @@ func TestConvert_Edges(t *testing.T) {
 				t.Fatal("오류가 필요함")
 			}
 		})
+	}
+}
+
+// 저널은 실행이 끝난 뒤에도 결말과 머지 커밋이 채워진다. 그 뒤 다시 변환해 보내도 같은 trace여야 한다.
+func TestConvert_SameTraceAfterSettled(t *testing.T) {
+	r := baseRun()
+	before, _ := one(t, r, nil, baseOpt())
+	r.Settled, r.MergedHead, r.MergeSHA = "merged", "same", "abc1234"
+	after, _ := one(t, r, nil, baseOpt())
+	if after.Attrs[record.MergeSHA] != "abc1234" {
+		t.Fatalf("머지 커밋이 기록되지 않음: %v", after.Attrs)
+	}
+	if a, b := otelrecord.StableTraceID(before), otelrecord.StableTraceID(after); a != b {
+		t.Errorf("trace id가 바뀜: %s, %s", a, b)
 	}
 }

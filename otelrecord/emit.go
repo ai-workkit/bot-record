@@ -25,6 +25,9 @@ type Options struct {
 	ExternalProviders []string
 	// Timeout은 Emit이 span 기록을 기다리는 상한이다. 0 이하면 DefaultEmitTimeout.
 	Timeout time.Duration
+	// StableIDs는 trace id와 span id를 실행에서 정해진 규칙으로 만든다. 같은 실행을 다시 보내면 같은 trace가 된다.
+	// NewProvider로 만든 tracer가 필요하고, 아니면 ErrStableIDs를 돌려준다. ctx에 원격 부모가 있으면 trace id는 부모의 것이다.
+	StableIDs bool
 }
 
 // DefaultEmitTimeout은 Options.Timeout을 비웠을 때의 상한이다.
@@ -39,7 +42,8 @@ type spanPlan struct {
 	kind       trace.SpanKind
 	attrs      []attribute.KeyValue
 	start, end time.Time
-	errType    string // 비어 있지 않으면 상태 Error의 설명
+	errType    string     // 비어 있지 않으면 상태 Error의 설명
+	ids        plannedIDs // 비어 있으면 무작위 id
 }
 
 // Emit은 r을 검사한 뒤 tr로 루트 span과 단계 span을 기록하고 루트의 SpanContext를 돌려준다.
@@ -67,6 +71,15 @@ func Emit(ctx context.Context, tr trace.Tracer, r record.Run, opt Options) (trac
 		steps[i].attrs = append(steps[i].attrs, shared...)
 	}
 
+	if opt.StableIDs {
+		run := runHash(r)
+		id := StableTraceID(r)
+		root.ids = plannedIDs{id, stableSpanID(run, 0)}
+		for i := range steps {
+			steps[i].ids = plannedIDs{id, stableSpanID(run, i+1)}
+		}
+	}
+
 	timeout := opt.Timeout
 	if timeout <= 0 {
 		timeout = DefaultEmitTimeout
@@ -74,8 +87,13 @@ func Emit(ctx context.Context, tr trace.Tracer, r record.Run, opt Options) (trac
 	// Span.End에는 ctx가 없어 별도 고루틴에서 끝내고 기다리는 쪽에 상한을 둔다.
 	var abandoned atomic.Bool
 	done := make(chan trace.SpanContext, 1)
+	unstable := make(chan struct{})
 	go func() {
 		ctx, rootSpan := start(ctx, tr, root)
+		if opt.StableIDs && rootSpan.SpanContext().SpanID() != root.ids.span {
+			close(unstable) // 끝내지 않은 span은 나가지 않는다
+			return
+		}
 		for _, p := range steps {
 			if abandoned.Load() {
 				return
@@ -94,6 +112,8 @@ func Emit(ctx context.Context, tr trace.Tracer, r record.Run, opt Options) (trac
 	select {
 	case sc := <-done:
 		return sc, nil
+	case <-unstable:
+		return trace.SpanContext{}, ErrStableIDs
 	case <-timer.C:
 		abandoned.Store(true)
 		return trace.SpanContext{}, fmt.Errorf("%w(%s)", ErrEmitTimeout, timeout)
@@ -101,6 +121,9 @@ func Emit(ctx context.Context, tr trace.Tracer, r record.Run, opt Options) (trac
 }
 
 func start(ctx context.Context, tr trace.Tracer, p spanPlan) (context.Context, trace.Span) {
+	if p.ids.span.IsValid() {
+		ctx = context.WithValue(ctx, plannedIDsKey{}, p.ids)
+	}
 	ctx, sp := tr.Start(ctx, p.name,
 		trace.WithTimestamp(p.start), trace.WithSpanKind(p.kind), trace.WithAttributes(p.attrs...))
 	if p.errType != "" {
