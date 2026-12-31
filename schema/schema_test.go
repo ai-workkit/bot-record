@@ -10,8 +10,8 @@ func TestScores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 19 {
-		t.Errorf("Score 이름 = %d개, 기대 19", len(got))
+	if len(got) != 20 {
+		t.Errorf("Score 이름 = %d개, 기대 20", len(got))
 	}
 	if s := got["quiz_correct"]; s.Kind != Bool {
 		t.Errorf("quiz_correct = %+v", s)
@@ -21,6 +21,9 @@ func TestScores(t *testing.T) {
 	}
 	if s := got["finding_label"]; s.Kind != Category || len(s.Categories) != 6 || !slices.Contains(s.Categories, "missed") {
 		t.Errorf("finding_label = %+v", s)
+	}
+	if s := got["route_label"]; s.Kind != Category || !slices.Equal(s.Categories, []string{"issue_lookup", "wiki_lookup", "code_agent", "clarify"}) {
+		t.Errorf("route_label = %+v", s)
 	}
 }
 

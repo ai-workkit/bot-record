@@ -68,6 +68,7 @@ span:
     - bot.latency_ms
 
 score:
+  route_label: [issue_lookup, wiki_lookup, code_agent, clarify]
   finding_label: [true_positive, severity_overrated, false_positive, duplicate, insufficient_evidence, missed]
   applied_before_merge: bool
   outdated_7d: bool

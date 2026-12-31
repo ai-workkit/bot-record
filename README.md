@@ -46,6 +46,7 @@
 | `reconcile/` | 일일 대사: 불일치, 침묵, 등록 안 된 봇, 수집 멈춤, 온톨로지 `BotRun`·`Proposal` 수 불일치 | 코드 |
 | `deploy/reconcile/expect.json` | 일일 대사의 운영 기대 봇 목록 | 설정 |
 | `langfuse/` | Langfuse 공개 API 클라이언트. Observations v2 조회(`reconcile-daily -traces langfuse`)와 Score 쓰기(`botrecord-score`) | 코드 |
+| `langfuse/langfusetest/` | 테스트용 가짜 Langfuse. 봇 저장소의 테스트도 씀 | 코드 |
 | `cmd/botrecord-score` | 봇의 평가 기록 JSON Lines를 Langfuse Score로 보냄. 다시 보내도 늘지 않음. 보내지 못한 줄이 있으면 종료 코드 1. 형식과 보내는 항목은 `docs/design/score-push.md` | 코드 |
 | `callog/` | 봇이 실행마다 남기는 호출 기록(`<날짜>.jsonl`, UTC 하루 한 파일)과 봇별 trace 수 세기 | 코드 |
 | `cmd/reconcile-daily` | 일일 대사 명령. 문제나 수집 오류가 있으면 종료 코드 1, 인자 오류는 2 | 코드 |
@@ -122,11 +123,11 @@ go run ./cmd/botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service b
 ## 평가 기록 보내기
 
 ```sh
-go run ./cmd/botrecord-score [-runs runs.jsonl] < scores.jsonl
+go run ./cmd/botrecord-score [-runs runs.jsonl [-bot work-bot]] < scores.jsonl
 ```
 
 - 환경 변수는 일일 대사와 같은 `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`
-- 한 줄은 `{"trace_id":…,"name":…,"value":…}`. `trace_id` 대신 `run_id`(`bot.event_id`)를 쓰면 `-runs`에 실행 기록을 준다
+- 한 줄은 `{"trace_id":…,"name":…,"value":…}`. `trace_id` 대신 `run_id`(`bot.event_id`)를 쓰면 `-runs`에 실행 기록을 준다. 여러 봇의 실행이 섞인 파일이면 `-bot`도 준다
 - 이름과 값은 `schema/bot-record.yaml`로 검사한다. 근거와 메모는 보내지 않는다
 - 입력 형식, 다시 보내기, 봇마다 할 일은 [설계](docs/design/score-push.md)
 

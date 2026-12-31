@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-workkit/bot-record/internal/fakelangfuse"
 	"github.com/ai-workkit/bot-record/langfuse"
+	"github.com/ai-workkit/bot-record/langfuse/langfusetest"
 	"github.com/ai-workkit/bot-record/otelrecord"
 	"github.com/ai-workkit/bot-record/record"
 )
@@ -19,7 +19,7 @@ func TestLangfuseTraces_IgnoresLangfuseAttributes(t *testing.T) {
 		t.Fatal(err)
 	}
 	count := func(environment string, extra record.Span) map[string]int {
-		srv := fakelangfuse.New(t)
+		srv := langfusetest.New(t)
 		ctx := context.Background()
 		tp, err := otelrecord.NewProvider(ctx, otelrecord.ExportConfig{EndpointURL: srv.Traces(), ServiceName: "t", Environment: environment})
 		if err != nil {

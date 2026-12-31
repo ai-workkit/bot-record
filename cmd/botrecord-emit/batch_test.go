@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ai-workkit/bot-record/internal/fakelangfuse"
 	"github.com/ai-workkit/bot-record/langfuse"
+	"github.com/ai-workkit/bot-record/langfuse/langfusetest"
 	"github.com/ai-workkit/bot-record/record"
 )
 
@@ -59,7 +59,7 @@ func batch(url, stdin string, args ...string) result {
 	return result{code, stdout.String(), stderr.String()}
 }
 
-func traceCount(t *testing.T, srv *fakelangfuse.Server) int {
+func traceCount(t *testing.T, srv *langfusetest.Server) int {
 	t.Helper()
 	c := &langfuse.Client{BaseURL: srv.URL, PublicKey: "pk", SecretKey: "sk"}
 	counts, err := c.RootTraceCounts(context.Background(), past.AddDate(0, 0, -1), past.AddDate(0, 0, 30))
@@ -70,7 +70,7 @@ func traceCount(t *testing.T, srv *fakelangfuse.Server) int {
 }
 
 func TestBatch_SendTwice(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	in := lines(t, 3)
 	first := batch(srv.Traces(), in)
 	second := batch(srv.Traces(), in)
@@ -92,7 +92,7 @@ func TestBatch_SendTwice(t *testing.T) {
 }
 
 func TestBatch_KeepsPastTimes(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	if r := batch(srv.Traces(), line(t, 0)); r.code != 0 {
 		t.Fatal(r.stderr)
 	}
@@ -130,7 +130,7 @@ func flaky(t *testing.T, target string, n int) string {
 }
 
 func TestBatch_ResumeAfterFailure(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	endpoint := flaky(t, srv.URL, 3)
 	in := lines(t, 5)
 	first := batch(endpoint, in)
@@ -157,7 +157,7 @@ func TestBatch_ResumeAfterFailure(t *testing.T) {
 
 // 단계가 많으면 span이 여러 요청으로 나뉜다. 앞 요청만 실패하면 ForceFlush는 성공으로 끝난다.
 func TestBatch_FirstRequestFails(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	r := record.Run{}
 	if err := json.Unmarshal([]byte(line(t, 1)), &r); err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestBatch_FirstRequestFails(t *testing.T) {
 }
 
 func TestBatch_ReportsBadLines(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	invalid := strings.Replace(line(t, 2), `"bot.id":"software-factory",`, "", 1)
 	twin := strings.Replace(line(t, 1), `"success"`, `"failure"`, 1)
 	if invalid == line(t, 2) || twin == line(t, 1) {
@@ -212,7 +212,7 @@ func TestBatch_ReportsBadLines(t *testing.T) {
 }
 
 func TestBatch_Options(t *testing.T) {
-	srv := fakelangfuse.New(t)
+	srv := langfusetest.New(t)
 	for name, args := range map[string][]string{
 		"traceparent와 함께": {"-traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"},
 		"0번째 줄부터":         {"-from", "0"},

@@ -1,7 +1,7 @@
-// Package fakelangfuse는 테스트용 Langfuse다. OTLP로 받은 span을 Langfuse 4.98.0의 events_full 테이블과
+// Package langfusetest는 봇 저장소의 테스트도 쓰는 가짜 Langfuse다. OTLP로 받은 span을 Langfuse 4.98.0의 events_full 테이블과
 // 같은 키(trace, span, 시작 시각)로 저장하고 Observations API v2로 돌려준다. Score는 scores 테이블과
 // 같은 키(날짜, 이름, id)로 저장한다.
-package fakelangfuse
+package langfusetest
 
 import (
 	"compress/gzip"
