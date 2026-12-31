@@ -47,7 +47,7 @@
 | `deploy/reconcile/expect.json` | 일일 대사의 운영 기대 봇 목록 | 설정 |
 | `langfuse/` | Langfuse 공개 API 클라이언트. Observations v2 조회(`reconcile-daily -traces langfuse`)와 Score 쓰기(`botrecord-score`) | 코드 |
 | `langfuse/langfusetest/` | 테스트용 가짜 Langfuse. 봇 저장소의 테스트도 씀 | 코드 |
-| `cmd/botrecord-score` | 봇의 평가 기록 JSON Lines를 Langfuse Score로 보냄. 다시 보내도 늘지 않음. 보내지 못한 줄이 있으면 종료 코드 1. 형식과 보내는 항목은 `docs/design/score-push.md` | 코드 |
+| `cmd/botrecord-score` | 봇의 평가 기록이나 온톨로지의 판정(`-outcomes`) JSON Lines를 Langfuse Score로 보냄. 다시 보내도 늘지 않음. 보내지 못한 줄이 있으면 종료 코드 1. 형식과 보내는 항목은 `docs/design/score-push.md` | 코드 |
 | `callog/` | 봇이 실행마다 남기는 호출 기록(`<날짜>.jsonl`, UTC 하루 한 파일)과 봇별 trace 수 세기 | 코드 |
 | `cmd/reconcile-daily` | 일일 대사 명령. 문제나 수집 오류가 있으면 종료 코드 1, 인자 오류는 2 | 코드 |
 | `sfjournal/` | software-factory SQLite 저널을 읽기 전용으로 읽어 `record.Run`으로 바꿈. 대응표는 `docs/sf-journal-mapping.md` | 코드 |
@@ -150,12 +150,14 @@ go run ./cmd/botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service b
 
 ```sh
 go run ./cmd/botrecord-score [-runs runs.jsonl [-bot work-bot]] < scores.jsonl
+go run ./cmd/botrecord-score -outcomes < outcomes.jsonl   # 온톨로지의 collector outcome export가 쓴 판정
 ```
 
 - 환경 변수는 일일 대사와 같은 `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`
 - 한 줄은 `{"trace_id":…,"name":…,"value":…}`. `trace_id` 대신 `run_id`(`bot.event_id`)를 쓰면 `-runs`에 실행 기록을 준다. 여러 봇의 실행이 섞인 파일이면 `-bot`도 준다
 - 이름과 값은 `schema/bot-record.yaml`로 검사한다. 근거와 메모는 보내지 않는다
-- 입력 형식, 다시 보내기, 봇마다 할 일은 [설계](docs/design/score-push.md)
+- `-outcomes`는 온톨로지의 판정을 있는 이름으로 바꿔 보낸다. 맞는 이름이 없는 판정은 `건너뜀 wrong_block 2건`처럼 수로 적고, 모르는 `kind`와 `trace_id`가 빈 줄은 거부한다
+- 입력 형식, 변환 표, 다시 보내기, 봇마다 할 일은 [설계](docs/design/score-push.md)
 
 ## 검증
 
@@ -188,6 +190,7 @@ go test -race ./...
 - Langfuse 세션, 버전, 환경, 비용 속성의 단위 테스트(있음과 없음, 환경 이름 형식, 대사의 수가 그대로임). 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 이름과 처리는 Langfuse 4.98.0 소스로 확인했다.
 - `botrecord-emit -batch`와 정해진 trace id·span id의 단위 테스트. 두 번 보내기, 응답만 실패한 뒤 이어서 보내기, 지난 시각, 틀린 줄을 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - `schema/`, `langfuse/` Score 쓰기, `cmd/botrecord-score`의 단위 테스트. 같은 파일을 두 번 보내기, 바뀐 판정, 거부하는 줄 열네 가지, 일부 실패 뒤 다시 보내기를 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
+- 온톨로지 판정의 변환 표, 거부하는 줄 열다섯 가지, 두 번 보내기의 단위 테스트. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 임시 Postgres 18.7에서 온톨로지의 `outcome.Record`와 `outcome.Export`가 쓴 네 줄도 읽어 보냈다(Langfuse는 가짜 서버).
 - 30일·90일 창 경계와 `DecodeRun`의 잘못된 UTF-8·짝 없는 서로게이트 거부. 창 길이를 바꾸거나 거부를 빼면 테스트가 실패하는지도 확인했다.
 
 ### 못 한 것

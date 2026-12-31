@@ -1,4 +1,4 @@
-// botrecord-score는 봇이 남긴 평가 기록(JSON Lines)을 Langfuse Score로 보낸다.
+// botrecord-score는 봇이 남긴 평가 기록이나 온톨로지가 내보낸 판정(JSON Lines)을 Langfuse Score로 보낸다.
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"regexp"
@@ -65,11 +66,16 @@ func run(ctx context.Context, args []string, client *langfuse.Client, stdin io.R
 	fs.SetOutput(stderr)
 	runsPath := fs.String("runs", "", "실행 기록 JSON Lines 파일. run_id를 trace id로 바꿀 때 씀")
 	botID := fs.String("bot", "", "-runs에서 이 bot.id의 실행만 봄. 여러 봇의 실행이 한 파일에 있을 때 씀")
+	outcomes := fs.Bool("outcomes", false, "표준 입력이 온톨로지의 collector outcome export가 쓴 판정임")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
 	if fs.NArg() > 0 {
 		say(stderr, "평가 기록은 표준 입력으로 받음: %q\n", fs.Args())
+		return 2
+	}
+	if *outcomes && *runsPath != "" {
+		say(stderr, "-outcomes의 판정에는 run_id가 없어 -runs와 함께 쓸 수 없음\n")
 		return 2
 	}
 	if *botID != "" && *runsPath == "" {
@@ -99,11 +105,23 @@ func run(ctx context.Context, args []string, client *langfuse.Client, stdin io.R
 		say(stderr, "%d번째 줄: %s\n", n, strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 	var lines []line
-	latest := map[string]int{} // Score id → lines의 자리
+	latest := map[string]int{}  // Score id → lines의 자리
+	skipped := map[string]int{} // Score로 남기지 않는 판정의 종류 → 수
 	err = eachLine(stdin, func(n int, data []byte) error {
-		l, err := parseLine(data, names, traces)
+		var l line
+		var skip string
+		var err error
+		if *outcomes {
+			l, skip, err = parseOutcome(data, names)
+		} else {
+			l, err = parseLine(data, names, traces)
+		}
 		if err != nil {
 			fail(n, err)
+			return nil
+		}
+		if skip != "" {
+			skipped[skip]++
 			return nil
 		}
 		l.n = n
@@ -144,6 +162,9 @@ func run(ctx context.Context, args []string, client *langfuse.Client, stdin io.R
 		}
 		break
 	}
+	for _, kind := range slices.Sorted(maps.Keys(skipped)) {
+		say(stdout, "건너뜀 %s %d건\n", kind, skipped[kind])
+	}
 	if len(left) > 0 {
 		slices.Sort(left)
 		text := make([]string, len(left))
@@ -173,13 +194,8 @@ func send(ctx context.Context, client *langfuse.Client, s langfuse.Score, found 
 
 func parseLine(data []byte, names map[string]schema.Score, traces map[string]runTrace) (line, error) {
 	var in input
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		return line{}, fmt.Errorf("JSON 해석 실패: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return line{}, errors.New("한 줄에 JSON 하나만 적어야 함")
+	if err := decodeLine(data, &in); err != nil {
+		return line{}, err
 	}
 	if (in.TraceID == "") == (in.RunID == "") {
 		return line{}, errors.New("trace_id나 run_id 하나가 필요함")
@@ -195,18 +211,45 @@ func parseLine(data []byte, names map[string]schema.Score, traces map[string]run
 		}
 		id = t.id
 	}
-	if !traceIDPattern.MatchString(id) {
+	value, err := scoreValue(names, in.Name, in.Value)
+	if err != nil {
+		return line{}, err
+	}
+	return newLine(id, in.Name, in.Subject, value, in.At)
+}
+
+// decodeLine은 JSON 하나만 든 줄을 v로 읽는다. 모르는 필드는 오류다.
+func decodeLine(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("JSON 해석 실패: %w", err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("한 줄에 JSON 하나만 적어야 함")
+	}
+	return nil
+}
+
+// scoreValue는 이름이 스키마에 있고 값이 그 종류에 맞는지 본다.
+func scoreValue(names map[string]schema.Score, name string, v any) (any, error) {
+	def, ok := names[name]
+	if !ok {
+		return nil, fmt.Errorf("모르는 Score 이름 %q", name)
+	}
+	value, err := def.Value(v)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return value, nil
+}
+
+// newLine은 scoreValue를 거친 값으로 보낼 한 줄을 만든다.
+func newLine(traceID, name, subject string, value any, at time.Time) (line, error) {
+	if !traceIDPattern.MatchString(traceID) {
 		return line{}, errors.New("trace_id 형식은 소문자 16진수 32자")
 	}
-	def, ok := names[in.Name]
-	if !ok {
-		return line{}, fmt.Errorf("모르는 Score 이름 %q", in.Name)
-	}
-	value, err := def.Value(in.Value)
-	if err != nil {
-		return line{}, fmt.Errorf("%s: %w", in.Name, err)
-	}
-	return line{at: in.At, score: langfuse.Score{ID: scoreID(id, in.Name, in.Subject), TraceID: id, Name: in.Name, Value: value}}, nil
+	return line{at: at, score: langfuse.Score{ID: scoreID(traceID, name, subject), TraceID: traceID, Name: name, Value: value}}, nil
 }
 
 // scoreID는 같은 trace, 이름, 대상이면 늘 같은 id다. 값을 넣지 않아 판정이 바뀌면 새로 만들지 않고 바꾼다.
