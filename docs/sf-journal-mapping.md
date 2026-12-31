@@ -3,7 +3,7 @@
 - 이슈: #4
 - 읽는 곳: software-factory `internal/journal/journal.go`의 `runs`·`steps` 표(2026-12-22 main 기준). 그 저장소 코드는 가져오지 않고 SQL로 직접 읽는다.
 - 코드: `sfjournal/`(읽기, 변환), `cmd/sfjournal-convert`(변환·검사 명령)
-- 범위 밖: OTel·Langfuse 송신(#19·#20), Score 변환, `findings`·`context_pages`·`checks` 표
+- OTLP 송신은 아래 「보내기」 절. 범위 밖: Score 변환, `findings`·`context_pages`·`checks` 표
 
 ## 실행
 
@@ -78,6 +78,25 @@ sfjournal-convert -journal PATH -repository owner/name -trigger human [-out runs
 | `runs.reminded_at` | 운영용 | 없음 |
 | `steps.turns` | 에이전트 턴 수 | 없음 |
 | `context_pages`, `findings`, `checks` 표 | 다른 층의 기록 | 리뷰 지적은 1단계 `finding_label`과 함께 |
+
+## 보내기
+
+```sh
+# 1. 돌고 있는 공장의 저널은 복사본으로 읽는다. 검사에 실패한 실행이 있으면 종료 코드 1
+go run ./cmd/sfjournal-convert -journal journal.db -repository owner/name -trigger human -out runs.jsonl
+# 2. 한 줄씩 보낸다. 인증 헤더는 OTEL_EXPORTER_OTLP_TRACES_HEADERS로 넘긴다
+go run ./cmd/botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service software-factory -batch < runs.jsonl
+# 3. 송신이 끊기면 알려 준 줄부터 이어서 보낸다
+go run ./cmd/botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service software-factory -batch -from 42 < runs.jsonl
+```
+
+- 저널 전체를 매번 다시 보내도 trace가 늘지 않는다. 같은 실행은 저장소, 일감, 시작 시각으로 알아보고 `-repository`를 바꾸면 다른 실행이 된다
+- 1번에서 검사에 실패한 실행도 파일에 남는다. 2번이 그 줄을 다시 거부하고 줄 번호를 알린다
+- 보내기 전에 볼 것
+  - 다른 경로로 이미 보낸 실행이 아닌지. 그 trace와는 id가 달라 두 번 들어간다
+  - 받는 쪽의 보관 기간. 그보다 오래된 실행은 받은 뒤 지워진다
+  - 대사 기대 목록. `software-factory`가 없으면 그날의 대사에서 등록 안 된 봇으로 잡힌다. 등록하면 호출 기록(`callog/`)도 있어야 한다
+- 정한 이유와 한계는 [설계](design/otel-span.md)의 「#43」 절
 
 ## 실행 결과 (2026-12-22, 저널 복사본)
 

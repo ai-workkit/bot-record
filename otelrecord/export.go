@@ -79,6 +79,7 @@ func NewProvider(ctx context.Context, c ExportConfig) (*sdktrace.TracerProvider,
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
 		sdktrace.WithRawSpanLimits(limits),
 		sdktrace.WithResource(res),
+		sdktrace.WithIDGenerator(idGenerator{}),
 	), nil
 }
 
