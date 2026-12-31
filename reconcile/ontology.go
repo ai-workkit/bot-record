@@ -10,7 +10,7 @@ import (
 const (
 	BotRunMismatch   Kind = "bot_run_mismatch"  // trace 수와 BotRun 수가 다름
 	ProposalMismatch Kind = "proposal_mismatch" // proposed 사건 수와 Proposal 수가 다름
-	NotCompared      Kind = "not_compared"      // 한쪽 수를 받지 못함
+	NotCompared      Kind = "not_compared"      // 한쪽 수를 받지 못했거나 아직 다 모이지 않음
 )
 
 // OntologyCounts는 온톨로지에 쓰인 그날의 봇별 객체 수다. nil이면 수를 받지 못한 것이다.
@@ -22,7 +22,7 @@ type OntologyCounts struct {
 // OntologyProblem은 온톨로지 대사에서 나온 문제 한 건이다. Records는 기록 쪽(trace, proposed 사건),
 // Objects는 온톨로지 쪽(BotRun, Proposal) 수다. 그 봇의 수가 없으면 0이 아니라 nil이다.
 type OntologyProblem struct {
-	Bot     string `json:"bot"` // NotCompared면 비어 있음
+	Bot     string `json:"bot"` // 한쪽 수를 통째로 받지 못했으면 비어 있음
 	Kind    Kind   `json:"kind"`
 	Records *int   `json:"records"`
 	Objects *int   `json:"objects"`

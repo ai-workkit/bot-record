@@ -63,6 +63,8 @@ span:
     - bot.proposal_id            # 승인 문서의 proposal_id, UTF-8 1~128바이트, 제어 문자 없음
     - bot.action_type_version    # 액션 유형 정의 버전, 16진 소문자 16자
     - bot.refusal                # 거부 코드, snake_case 또는 validation:<id>
+    - bot.requested_by           # 제안한 봇, bot:<id>. 사람은 bot.on_behalf_of에만
+    - bot.proposal_recorded_at   # 온톨로지가 제안을 기록한 때, RFC 3339
   cost:
     - bot.cost_usd
     - bot.latency_ms

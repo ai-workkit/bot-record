@@ -31,10 +31,12 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	callsDir := fs.String("calls-dir", "", "호출 기록 폴더")
 	tracesSrc := fs.String("traces", "file", "trace 수 출처: file 또는 langfuse(LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY 환경 변수)")
 	tracesFile := fs.String("traces-file", "", "trace 수 JSON 파일(-traces file일 때)")
-	ontologyFile := fs.String("ontology-file", "", "온톨로지 BotRun·Proposal 수 JSON 파일(-proposed-file과 함께)")
-	ontologyURL := fs.String("ontology-url", "", "BotRun·Proposal 수를 물을 온톨로지 API 주소. -ontology-file 대신 씀(-ontology-key-file, -proposed-file과 함께)")
+	ontologyFile := fs.String("ontology-file", "", "온톨로지 BotRun·Proposal 수 JSON 파일(proposed 사건 수와 함께)")
+	ontologyURL := fs.String("ontology-url", "", "BotRun·Proposal 수를 물을 온톨로지 API 주소. -ontology-file 대신 씀(-ontology-key-file, proposed 사건 수와 함께)")
 	ontologyKey := fs.String("ontology-key-file", "", "온톨로지가 아는 bot-record의 요청 서명 키(16진 64자)를 적은 파일")
-	proposedFile := fs.String("proposed-file", "", "proposed 사건 수 JSON 파일(-ontology-file이나 -ontology-url과 함께)")
+	proposedSrc := fs.String("proposed", "file", "proposed 사건 수 출처: file 또는 langfuse(-traces langfuse와 같은 환경 변수, -langfuse-keep-days와 함께)")
+	keepDays := fs.Int("langfuse-keep-days", 0, "Langfuse가 기록을 지우지 않고 두는 날 수(-proposed langfuse일 때)")
+	proposedFile := fs.String("proposed-file", "", "proposed 사건 수 JSON 파일(-proposed file일 때, -ontology-file이나 -ontology-url과 함께)")
 	dayArg := fs.String("day", "", "대사할 UTC 날짜 YYYY-MM-DD(기본: 어제)")
 	asJSON := fs.Bool("json", false, "JSON으로 출력")
 	if err := fs.Parse(args); err != nil {
@@ -47,15 +49,20 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	if err != nil {
 		return usageError(stderr, err)
 	}
-	if (objects == nil) != (*proposedFile == "") {
-		return usageError(stderr, "-proposed-file은 -ontology-file이나 -ontology-url과 함께 줘야 함")
+	started := now()
+	proposed, err := proposedSource(*proposedSrc, *proposedFile, *keepDays, now)
+	if err != nil {
+		return usageError(stderr, err)
+	}
+	if (objects == nil) != (proposed == nil) {
+		return usageError(stderr, "-proposed-file이나 -proposed langfuse는 -ontology-file이나 -ontology-url과 함께 줘야 함")
 	}
 	traces, err := tracesSource(*tracesSrc, *tracesFile)
 	if err != nil {
 		return usageError(stderr, err)
 	}
 	if *dayArg == "" {
-		*dayArg = now().UTC().AddDate(0, 0, -1).Format(time.DateOnly)
+		*dayArg = started.UTC().AddDate(0, 0, -1).Format(time.DateOnly)
 	}
 	day, err := reconcile.ParseDay(*dayArg)
 	if err != nil {
@@ -72,8 +79,10 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	if objects == nil {
 		report, errs = reconcile.Collect(ctx, day, expect, calls, traces)
 	} else {
-		report, errs = reconcile.CollectOntology(ctx, day, expect, calls, traces,
-			reconcile.FileProposed{Path: *proposedFile}, objects)
+		report, errs = reconcile.CollectOntology(ctx, day, expect, calls, traces, proposed, objects)
+		if *proposedSrc == "langfuse" { // 파일은 언제 센 수인지 모른다
+			report.Ontology = reconcile.HoldOpenProposals(report.Ontology, day, started)
+		}
 	}
 	if *asJSON {
 		err = writeJSON(stdout, report, errs)
@@ -100,18 +109,49 @@ func tracesSource(src, file string) (reconcile.TraceCounter, error) {
 		if file != "" {
 			return nil, errors.New("-traces langfuse와 -traces-file은 함께 쓸 수 없음")
 		}
-		c := &langfuse.Client{
-			BaseURL:   os.Getenv("LANGFUSE_BASE_URL"),
-			PublicKey: os.Getenv("LANGFUSE_PUBLIC_KEY"),
-			SecretKey: os.Getenv("LANGFUSE_SECRET_KEY"),
-		}
-		if c.BaseURL == "" || c.PublicKey == "" || c.SecretKey == "" {
-			return nil, errors.New("-traces langfuse에는 LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY 환경 변수가 필요함")
+		c, err := langfuseClient("-traces")
+		if err != nil {
+			return nil, err
 		}
 		return reconcile.LangfuseTraces{Client: c}, nil
 	default:
 		return nil, fmt.Errorf("-traces는 file 또는 langfuse여야 함: %q", src)
 	}
+}
+
+// proposedSource는 proposed 사건 수의 출처를 고른다. 주지 않았으면 nil이다.
+func proposedSource(src, file string, keepDays int, now func() time.Time) (reconcile.ProposedCounter, error) {
+	switch {
+	case src == "file" && keepDays != 0:
+		return nil, errors.New("-langfuse-keep-days는 -proposed langfuse에만 씀")
+	case src == "file" && file == "":
+		return nil, nil
+	case src == "file":
+		return reconcile.FileProposed{Path: file}, nil
+	case src != "langfuse":
+		return nil, fmt.Errorf("-proposed는 file 또는 langfuse여야 함: %q", src)
+	case file != "":
+		return nil, errors.New("-proposed langfuse와 -proposed-file은 함께 쓸 수 없음")
+	case keepDays <= 0:
+		return nil, errors.New("-proposed langfuse에는 1 이상의 -langfuse-keep-days가 필요함: 지워진 날을 0건으로 세지 않기 위함")
+	}
+	c, err := langfuseClient("-proposed")
+	if err != nil {
+		return nil, err
+	}
+	return reconcile.LangfuseProposed{Client: c, KeepDays: keepDays, Now: now}, nil
+}
+
+func langfuseClient(option string) (*langfuse.Client, error) {
+	c := &langfuse.Client{
+		BaseURL:   os.Getenv("LANGFUSE_BASE_URL"),
+		PublicKey: os.Getenv("LANGFUSE_PUBLIC_KEY"),
+		SecretKey: os.Getenv("LANGFUSE_SECRET_KEY"),
+	}
+	if c.BaseURL == "" || c.PublicKey == "" || c.SecretKey == "" {
+		return nil, fmt.Errorf("%s langfuse에는 LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY 환경 변수가 필요함", option)
+	}
+	return c, nil
 }
 
 // ontologySource는 온톨로지 수의 출처를 고른다. 온톨로지 대사를 하지 않으면 nil이다.
