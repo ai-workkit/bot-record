@@ -5,6 +5,8 @@
 //   - 불일치: 호출 수와 trace 수가 다름(기록 유실 또는 중복).
 //   - 침묵: 예약으로 돌아야 하는 봇이 최소 횟수보다 적게 돌았음.
 //   - 모름: 기대 목록에 없는 봇이 기록을 남겼음(등록 안 된 봇).
+//
+// 온톨로지 쪽 수를 받으면 trace 수와 BotRun 수, proposed 사건 수와 Proposal 수도 맞춰 본다(RunOntology).
 package reconcile
 
 import (
@@ -36,14 +38,15 @@ type Problem struct {
 	Detail string `json:"detail"`
 }
 
-// Report는 하루 대사 결과다. Problems가 비어 있어야 정상이다.
+// Report는 하루 대사 결과다. Problems와 Ontology가 모두 비어 있어야 정상이다.
 type Report struct {
 	Day      string
 	Problems []Problem
+	Ontology []OntologyProblem // 온톨로지 대사를 하지 않았으면 nil
 }
 
 // OK는 문제가 하나도 없는지다.
-func (r Report) OK() bool { return len(r.Problems) == 0 }
+func (r Report) OK() bool { return len(r.Problems) == 0 && len(r.Ontology) == 0 }
 
 // Run은 봇별 호출 수(calls)와 trace 수(traces)를 기대 목록과 함께 대사한다.
 // calls나 traces가 nil이면 그 수집 자체가 실패한 것으로 보고 모든 봇을 문제로 올린다.
