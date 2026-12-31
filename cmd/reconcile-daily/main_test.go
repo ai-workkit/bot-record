@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ai-workkit/bot-approval/reqauth"
 )
 
 func copyTestdata(t *testing.T) string {
@@ -348,5 +350,96 @@ func TestRunWithoutOntologyKeepsOutput(t *testing.T) {
 		if code := run(context.Background(), tt.args, time.Now, &stdout, io.Discard); code != 1 || stdout.String() != tt.want {
 			t.Errorf("code %d\ngot  %swant %s", code, stdout.String(), tt.want)
 		}
+	}
+}
+
+const ontologyTestKey = "0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a"
+
+func ontologyAPIArgs(dir, url string) []string {
+	return []string{"-expect", dir + "/expect.json", "-calls-dir", dir + "/calls", "-traces-file", dir + "/traces.json",
+		"-ontology-url", url, "-ontology-key-file", dir + "/key", "-proposed-file", dir + "/proposed.json", "-day", "2026-12-22"}
+}
+
+// 온톨로지에 물어도 파일로 받을 때와 출력이 같다. 대사하지 못한 것은 불일치와 다른 종류로 나온다.
+func TestRunOntologyAPI(t *testing.T) {
+	const okBody = `{"day":"2026-12-22","bot_runs":{"review":5},"proposals":{"review":2}}`
+	const notCompared = "day=2026-12-22 ok=false problems=2\nnot_compared bot= records=- objects=- BotRun 수가 없어 비교하지 못함\nnot_compared bot= records=- objects=- Proposal 수가 없어 비교하지 못함\nerror 온톨로지 수 수집: "
+	key, err := reqauth.ParseKey(ontologyTestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		wantCode int
+		wantOut  string
+	}{
+		{"일치", 200, okBody, 0, "day=2026-12-22 ok=true problems=0\n"},
+		{"BotRun이 적음", 200, `{"day":"2026-12-22","bot_runs":{"review":4},"proposals":{"review":2}}`, 1,
+			"day=2026-12-22 ok=false problems=1\nbot_run_mismatch bot=review records=5 objects=4 trace 5건, BotRun 4건\n"},
+		{"셀 수 없는 날", 409, `{"code":"day_not_countable"}`, 1,
+			notCompared + "온톨로지 응답 409 day_not_countable: 끝나지 않은 날이거나 보관 기간이 지난 날\n"},
+		{"다른 날짜", 200, `{"day":"2026-12-21","bot_runs":{"review":5},"proposals":{"review":2}}`, 1,
+			notCompared + "온톨로지 응답 /v1/daily-counts의 날짜 \"2026-12-21\"가 \"2026-12-22\"와 다름\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if caller, err := reqauth.Verify(map[string][]reqauth.Key{"bot-record": {key}}, r, nil, time.Now()); err != nil {
+					t.Errorf("서명 %q: %v", caller, err)
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			defer srv.Close()
+			dir := copyTestdata(t)
+			write(t, dir+"/key", ontologyTestKey+"\n")
+			write(t, dir+"/proposed.json", `{"day":"2026-12-22","proposed":{"review":2}}`)
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), ontologyAPIArgs(dir, srv.URL), time.Now, &stdout, &stderr)
+			if code != tt.wantCode || stdout.String() != tt.wantOut {
+				t.Errorf("종료 코드 %d, 출력\n%s%s기대 %d\n%s", code, stdout.String(), stderr.String(), tt.wantCode, tt.wantOut)
+			}
+		})
+	}
+}
+
+func TestRunOntologyAPIOptions(t *testing.T) {
+	const url = "http://127.0.0.1:1"
+	tests := []struct {
+		name, key string // key가 비면 파일을 만들지 않음
+		args      func(dir string) []string
+		want      string
+	}{
+		{"파일과 함께 씀", ontologyTestKey, func(d string) []string { return append(ontologyAPIArgs(d, url), "-ontology-file", d+"/o.json") }, "함께 쓸 수 없음"},
+		{"파일과 키 파일을 함께 씀", ontologyTestKey, func(d string) []string {
+			return append(ontologyAPIArgs(d, ""), "-ontology-file", d+"/o.json")
+		}, "함께 쓸 수 없음"},
+		{"키 파일을 안 줌", ontologyTestKey, func(d string) []string { return append(ontologyAPIArgs(d, url), "-ontology-key-file", "") }, "함께 줘야 함"},
+		{"주소를 안 줌", ontologyTestKey, func(d string) []string { return ontologyAPIArgs(d, "") }, "함께 줘야 함"},
+		{"proposed 파일을 안 줌", ontologyTestKey, func(d string) []string { return append(ontologyAPIArgs(d, url), "-proposed-file", "") }, "함께 줘야 함"},
+		{"평문 원격 주소", ontologyTestKey, func(d string) []string { return ontologyAPIArgs(d, "http://ontology.example") }, "루프백"},
+		{"키 파일 없음", "", func(d string) []string { return ontologyAPIArgs(d, url) }, "no such file"},
+		{"키가 짧음", ontologyTestKey[:62], func(d string) []string { return ontologyAPIArgs(d, url) }, "64자"},
+		{"경로 자리에 키를 씀", "", func(d string) []string {
+			return append(ontologyAPIArgs(d, url), "-ontology-key-file", ontologyTestKey)
+		}, "no such file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := copyTestdata(t)
+			if tt.key != "" {
+				write(t, dir+"/key", tt.key)
+			}
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), tt.args(dir), time.Now, &stdout, &stderr)
+			if code != 2 || !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("종료 코드 %d, stderr %q", code, stderr.String())
+			}
+			if out := stdout.String() + stderr.String(); strings.Contains(out, ontologyTestKey[:16]) {
+				t.Errorf("키가 보임: %s", out)
+			}
+		})
 	}
 }

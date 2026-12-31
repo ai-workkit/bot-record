@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/netip"
 	"net/url"
+
+	"github.com/ai-workkit/bot-record/internal/loopback"
 )
 
 // DefaultMaxPages는 Client.MaxPages가 0일 때 한 조회에서 읽는 최대 페이지 수다.
@@ -49,16 +50,8 @@ func (c *Client) endpoint(path string) (*url.URL, error) {
 	switch {
 	case u.Scheme != "http" && u.Scheme != "https":
 		return nil, errors.New("langfuse 주소 스킴은 http 또는 https")
-	case u.Scheme == "http" && !isLoopback(u.Hostname()):
+	case u.Scheme == "http" && !loopback.Is(u.Hostname()):
 		return nil, errors.New("평문 http는 루프백 주소에만 허용")
 	}
 	return u.JoinPath(path), nil
-}
-
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	a, err := netip.ParseAddr(host)
-	return err == nil && a.IsLoopback()
 }

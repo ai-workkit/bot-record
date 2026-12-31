@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ai-workkit/bot-approval/reqauth"
 	"github.com/ai-workkit/bot-record/langfuse"
 	"github.com/ai-workkit/bot-record/reconcile"
 )
@@ -31,7 +32,9 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	tracesSrc := fs.String("traces", "file", "trace 수 출처: file 또는 langfuse(LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY 환경 변수)")
 	tracesFile := fs.String("traces-file", "", "trace 수 JSON 파일(-traces file일 때)")
 	ontologyFile := fs.String("ontology-file", "", "온톨로지 BotRun·Proposal 수 JSON 파일(-proposed-file과 함께)")
-	proposedFile := fs.String("proposed-file", "", "proposed 사건 수 JSON 파일(-ontology-file과 함께)")
+	ontologyURL := fs.String("ontology-url", "", "BotRun·Proposal 수를 물을 온톨로지 API 주소. -ontology-file 대신 씀(-ontology-key-file, -proposed-file과 함께)")
+	ontologyKey := fs.String("ontology-key-file", "", "온톨로지가 아는 bot-record의 요청 서명 키(16진 64자)를 적은 파일")
+	proposedFile := fs.String("proposed-file", "", "proposed 사건 수 JSON 파일(-ontology-file이나 -ontology-url과 함께)")
 	dayArg := fs.String("day", "", "대사할 UTC 날짜 YYYY-MM-DD(기본: 어제)")
 	asJSON := fs.Bool("json", false, "JSON으로 출력")
 	if err := fs.Parse(args); err != nil {
@@ -40,8 +43,12 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	if *expectPath == "" || *callsDir == "" {
 		return usageError(stderr, "-expect, -calls-dir가 필요함")
 	}
-	if (*ontologyFile == "") != (*proposedFile == "") {
-		return usageError(stderr, "-ontology-file과 -proposed-file은 함께 줘야 함")
+	objects, err := ontologySource(*ontologyFile, *ontologyURL, *ontologyKey)
+	if err != nil {
+		return usageError(stderr, err)
+	}
+	if (objects == nil) != (*proposedFile == "") {
+		return usageError(stderr, "-proposed-file은 -ontology-file이나 -ontology-url과 함께 줘야 함")
 	}
 	traces, err := tracesSource(*tracesSrc, *tracesFile)
 	if err != nil {
@@ -62,11 +69,11 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	calls := reconcile.CallLog{Dir: *callsDir}
 	var report reconcile.Report
 	var errs []error
-	if *ontologyFile == "" {
+	if objects == nil {
 		report, errs = reconcile.Collect(ctx, day, expect, calls, traces)
 	} else {
 		report, errs = reconcile.CollectOntology(ctx, day, expect, calls, traces,
-			reconcile.FileProposed{Path: *proposedFile}, reconcile.FileOntology{Path: *ontologyFile})
+			reconcile.FileProposed{Path: *proposedFile}, objects)
 	}
 	if *asJSON {
 		err = writeJSON(stdout, report, errs)
@@ -105,6 +112,37 @@ func tracesSource(src, file string) (reconcile.TraceCounter, error) {
 	default:
 		return nil, fmt.Errorf("-traces는 file 또는 langfuse여야 함: %q", src)
 	}
+}
+
+// ontologySource는 온톨로지 수의 출처를 고른다. 온톨로지 대사를 하지 않으면 nil이다.
+func ontologySource(file, url, keyFile string) (reconcile.OntologyCounter, error) {
+	switch {
+	case file != "" && (url != "" || keyFile != ""):
+		return nil, errors.New("-ontology-file은 -ontology-url, -ontology-key-file과 함께 쓸 수 없음")
+	case file != "":
+		return reconcile.FileOntology{Path: file}, nil
+	case url == "" && keyFile == "":
+		return nil, nil
+	case url == "" || keyFile == "":
+		return nil, errors.New("-ontology-url과 -ontology-key-file은 함께 줘야 함")
+	}
+	raw, err := os.ReadFile(keyFile)
+	if err != nil {
+		// 경로 자리에 키를 적었을 수 있어 오류에서 경로를 뺀다.
+		if pe, ok := errors.AsType[*os.PathError](err); ok {
+			err = pe.Err
+		}
+		return nil, fmt.Errorf("-ontology-key-file 읽기: %w", err)
+	}
+	key, err := reqauth.ParseKey(string(raw))
+	if err != nil {
+		return nil, fmt.Errorf("-ontology-key-file: %w", err)
+	}
+	api, err := reconcile.NewOntologyAPI(url, key)
+	if err != nil {
+		return nil, fmt.Errorf("-ontology-url: %w", err)
+	}
+	return api, nil
 }
 
 // usageError는 stderr에 원인을 적고 인자·입력 오류 종료 코드를 돌려준다. 진단 출력이 막혀도 할 수 있는 일이 없어 쓰기 오류는 버린다.

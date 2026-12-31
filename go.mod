@@ -3,6 +3,7 @@ module github.com/ai-workkit/bot-record
 go 1.27
 
 require (
+	github.com/ai-workkit/bot-approval v0.0.0-20261231072124-887d51f1f4b3
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
