@@ -45,14 +45,15 @@
 | `deploy/collector/` | 로컬 확인용 OTel Collector 설정(OTLP HTTP 수신, debug 출력) | 코드 |
 | `reconcile/` | 일일 대사: 불일치, 침묵, 등록 안 된 봇, 수집 멈춤, 온톨로지 `BotRun`·`Proposal` 수 불일치 | 코드 |
 | `deploy/reconcile/expect.json` | 일일 대사의 운영 기대 봇 목록 | 설정 |
-| `langfuse/` | Langfuse Observations API v2 클라이언트(`reconcile-daily -traces langfuse`가 사용) | 코드 |
+| `langfuse/` | Langfuse 공개 API 클라이언트. Observations v2 조회(`reconcile-daily -traces langfuse`)와 Score 쓰기(`botrecord-score`) | 코드 |
+| `cmd/botrecord-score` | 봇의 평가 기록 JSON Lines를 Langfuse Score로 보냄. 다시 보내도 늘지 않음. 보내지 못한 줄이 있으면 종료 코드 1. 형식과 보내는 항목은 `docs/design/score-push.md` | 코드 |
 | `callog/` | 봇이 실행마다 남기는 호출 기록(`<날짜>.jsonl`, UTC 하루 한 파일)과 봇별 trace 수 세기 | 코드 |
 | `cmd/reconcile-daily` | 일일 대사 명령. 문제나 수집 오류가 있으면 종료 코드 1, 인자 오류는 2 | 코드 |
 | `sfjournal/` | software-factory SQLite 저널을 읽기 전용으로 읽어 `record.Run`으로 바꿈. 대응표는 `docs/sf-journal-mapping.md` | 코드 |
 | `cmd/sfjournal-convert` | 저널 변환·검사 명령. 검사 실패가 있으면 종료 코드 1, 옵션·저널 열기·모르는 outcome은 2 | 코드 |
 | `baseline/` | 기준선 지표 계산(재시도 소진율, 무수정 머지율, 티켓당 사람 개입). 값과 정의는 `docs/baseline.md` | 코드 |
 | `cmd/baseline` | 저널 복사본과 GitHub에서 기준선 표를 출력 | 코드 |
-| `schema/bot-record.yaml` | 기록 스키마 원본 | 0단계 |
+| `schema/` | 기록 스키마 원본 `bot-record.yaml`과 거기서 Score 이름·값 종류를 읽는 코드 | 코드 |
 | `areas/01-review` ~ `areas/09-virtual-users` | 단계별 원문 메모와 [docs/plan.md](docs/plan.md) 연결 | 설계 |
 | `docs/` | 단계 계획, 스키마 설명, 지표, 위험, 출처 | 설계 |
 
@@ -118,6 +119,17 @@ go run ./cmd/botrecord-emit -endpoint http://127.0.0.1:4318/v1/traces -service b
 - `NewProvider`는 모든 span을 기록하고, 배치 대기열이 차면 `Emit`이 자리가 날 때까지 기다린다
 - 이 대기의 상한은 `Options.Timeout`(기본 15초)이다. 넘기면 `Emit`이 `ErrEmitTimeout`을 돌려주고 남은 span은 끝내지 않는다. `botrecord-emit`은 종료 코드 1로 낸다
 
+## 평가 기록 보내기
+
+```sh
+go run ./cmd/botrecord-score [-runs runs.jsonl] < scores.jsonl
+```
+
+- 환경 변수는 일일 대사와 같은 `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`
+- 한 줄은 `{"trace_id":…,"name":…,"value":…}`. `trace_id` 대신 `run_id`(`bot.event_id`)를 쓰면 `-runs`에 실행 기록을 준다
+- 이름과 값은 `schema/bot-record.yaml`로 검사한다. 근거와 메모는 보내지 않는다
+- 입력 형식, 다시 보내기, 봇마다 할 일은 [설계](docs/design/score-push.md)
+
 ## 검증
 
 ```sh
@@ -146,6 +158,7 @@ go test -race ./...
 - 온톨로지 대사의 단위 테스트(고정 파일). 가드(한쪽에만 있는 봇, 수 없음과 0의 구분, 수집 실패 시 비교하지 않음, 등록 안 된 봇, 날짜·빠진 필드·`null`·음수·겹친 키 거부, 두 파일 함께, 온톨로지 파일이 없을 때 전과 같은 출력)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - Langfuse 세션, 버전, 환경, 비용 속성의 단위 테스트(있음과 없음, 환경 이름 형식, 대사의 수가 그대로임). 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 이름과 처리는 Langfuse 4.98.0 소스로 확인했다.
 - `botrecord-emit -batch`와 정해진 trace id·span id의 단위 테스트. 두 번 보내기, 응답만 실패한 뒤 이어서 보내기, 지난 시각, 틀린 줄을 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
+- `schema/`, `langfuse/` Score 쓰기, `cmd/botrecord-score`의 단위 테스트. 같은 파일을 두 번 보내기, 바뀐 판정, 거부하는 줄 열네 가지, 일부 실패 뒤 다시 보내기를 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - 30일·90일 창 경계와 `DecodeRun`의 잘못된 UTF-8·짝 없는 서로게이트 거부. 창 길이를 바꾸거나 거부를 빼면 테스트가 실패하는지도 확인했다.
 
 ### 못 한 것
@@ -153,6 +166,7 @@ go test -race ./...
 - 30일·90일 되돌림·후속 수정 수집과 score를 남기는 재채점 작업, 실행 기록에 설정 해시를 채우는 코드(판정 함수만 있음). 호출처와 해시 계산 방법은 [설계](docs/design/correction-and-config-hash.md).
 - 실제 Langfuse에서 세션, 버전, 환경, 비용이 화면에 나오는지. `bot-deploy`의 `tests/obs-live.sh`에서 `botrecord-emit` 판을 올리면 CI에서 볼 수 있다.
 - 실제 Langfuse에 같은 기록을 두 번 보낸 뒤 화면의 단계와 비용이 합쳐지는 데 걸리는 시간. 테이블의 키만 4.98.0 소스로 확인했다.
+- 실제 Langfuse에 Score 보내기. 요청 형식과 저장 키만 4.98.0 소스로 확인했다.
 - 실제 온톨로지와 `proposed` 사건의 대사. 온톨로지에 하루 수를 세는 경로가 없고 `proposed` 사건을 봇별로 세는 코드도 없어 파일로만 받는다.
 - 자정에 걸친 제안. 온톨로지에 기록한 시각과 게이트가 접수한 시각이 다른 날이면 양쪽 날에 불일치가 난다.
 - 그날 호출 기록 파일이 없으면 수집 실패로 보므로, 호출형 봇(`min_runs: 0`)만 있어 아무 일도 없는 날에도 실패가 난다. 운영 뒤 거짓 경보가 잦으면 다시 정한다.

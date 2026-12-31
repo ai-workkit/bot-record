@@ -20,6 +20,8 @@ type observationsPage struct {
 		TraceID   string `json:"traceId"`
 		TraceName string `json:"traceName"`
 		StartTime string `json:"startTime"`
+
+		Environment string `json:"environment"` // fields에 basic이 있을 때만
 	} `json:"data"`
 	Meta struct {
 		Cursor string `json:"cursor"`
@@ -73,10 +75,6 @@ func (c *Client) RootTraceCounts(ctx context.Context, from, to time.Time) (map[s
 }
 
 func (c *Client) fetchPage(ctx context.Context, from, to time.Time, cursor string) (observationsPage, error) {
-	u, err := c.endpoint(observationsPath)
-	if err != nil {
-		return observationsPage{}, err
-	}
 	q := url.Values{}
 	q.Set("isRootObservation", "true")
 	q.Set("fromStartTime", from.UTC().Format(time.RFC3339))
@@ -86,42 +84,51 @@ func (c *Client) fetchPage(ctx context.Context, from, to time.Time, cursor strin
 	if cursor != "" {
 		q.Set("cursor", cursor)
 	}
-	u.RawQuery = q.Encode()
-
-	var p observationsPage
-	for attempt := 0; ; attempt++ {
-		resp, err := c.get(ctx, u.String())
-		if err != nil {
-			return p, err
-		}
-		if resp.StatusCode == http.StatusTooManyRequests && attempt == 0 {
-			wait := retryAfter(resp.Header.Get("Retry-After"))
-			_ = resp.Body.Close()
-			if err := sleep(ctx, wait); err != nil {
-				return p, err
-			}
-			continue
-		}
-		return p, decode(resp, &p)
-	}
+	return c.fetch(ctx, q)
 }
 
-func (c *Client) get(ctx context.Context, rawURL string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+func (c *Client) fetch(ctx context.Context, q url.Values) (observationsPage, error) {
+	var p observationsPage
+	u, err := c.endpoint(observationsPath)
 	if err != nil {
-		return nil, err
+		return p, err
 	}
-	req.SetBasicAuth(c.PublicKey, c.SecretKey)
-	resp, err := c.httpClient().Do(req)
+	u.RawQuery = q.Encode()
+	resp, err := c.do(ctx, func() (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	})
 	if err != nil {
-		// url.Error는 요청 주소를 담는다. 쿼리에는 비밀이 없지만 원인만 남긴다.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
+		return p, err
+	}
+	return p, decode(resp, &p)
+}
+
+// do는 newRequest로 만든 요청을 보낸다. 429면 Retry-After만큼 기다려 한 번만 다시 보낸다.
+func (c *Client) do(ctx context.Context, newRequest func() (*http.Request, error)) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		req, err := newRequest()
+		if err != nil {
+			return nil, err
 		}
-		return nil, fmt.Errorf("langfuse 요청 실패: %w", err)
+		req.SetBasicAuth(c.PublicKey, c.SecretKey)
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			// url.Error는 요청 주소를 담는다. 쿼리에는 비밀이 없지만 원인만 남긴다.
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				err = ue.Err
+			}
+			return nil, fmt.Errorf("langfuse 요청 실패: %w", err)
+		}
+		if resp.StatusCode != http.StatusTooManyRequests || attempt > 0 {
+			return resp, nil
+		}
+		wait := retryAfter(resp.Header.Get("Retry-After"))
+		_ = resp.Body.Close()
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
 	}
-	return resp, nil
 }
 
 func decode(resp *http.Response, v any) (err error) {

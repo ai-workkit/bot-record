@@ -1,5 +1,6 @@
 // Package fakelangfuse는 테스트용 Langfuse다. OTLP로 받은 span을 Langfuse 4.98.0의 events_full 테이블과
-// 같은 키(trace, span, 시작 시각)로 저장하고 Observations API v2로 돌려준다.
+// 같은 키(trace, span, 시작 시각)로 저장하고 Observations API v2로 돌려준다. Score는 scores 테이블과
+// 같은 키(날짜, 이름, id)로 저장한다.
 package fakelangfuse
 
 import (
@@ -35,6 +36,8 @@ type key struct {
 	start       int64
 }
 
+type scoreKey struct{ day, name, id string }
+
 // Server는 가짜 Langfuse 하나다.
 type Server struct {
 	URL string // 인증 값이 붙지 않은 주소
@@ -43,15 +46,17 @@ type Server struct {
 	mu           sync.Mutex
 	observations map[key]Observation
 	received     int
+	scores       map[scoreKey]map[string]any
 }
 
 // New는 테스트가 끝나면 닫히는 서버를 띄운다.
 func New(t *testing.T) *Server {
 	t.Helper()
-	s := &Server{t: t, observations: map[key]Observation{}}
+	s := &Server{t: t, observations: map[key]Observation{}, scores: map[scoreKey]map[string]any{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/public/otel/v1/traces", s.traces)
 	mux.HandleFunc("GET /api/public/v2/observations", s.list)
+	mux.HandleFunc("POST /api/public/scores", s.score)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
@@ -77,6 +82,38 @@ func (s *Server) Observations() []Observation {
 		out = append(out, o)
 	}
 	return out
+}
+
+// Scores는 저장된 Score의 요청 본문이다. 순서는 정해져 있지 않다.
+func (s *Server) Scores() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]map[string]any, 0, len(s.scores))
+	for _, v := range s.scores {
+		out = append(out, v)
+	}
+	return out
+}
+
+func (s *Server) score(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	id, _ := body["id"].(string)
+	name, _ := body["name"].(string)
+	stamp, _ := body["timestamp"].(string)
+	at, err := time.Parse(time.RFC3339, stamp)
+	if err != nil { // 시각이 없으면 받은 시각으로 저장한다
+		at = time.Now()
+	}
+	s.mu.Lock()
+	s.scores[scoreKey{at.UTC().Format(time.DateOnly), name, id}] = body
+	s.mu.Unlock()
+	if err := json.NewEncoder(w).Encode(map[string]string{"id": id}); err != nil {
+		s.t.Errorf("응답 쓰기 실패: %v", err)
+	}
 }
 
 func (s *Server) traces(w http.ResponseWriter, r *http.Request) {
