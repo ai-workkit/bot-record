@@ -32,9 +32,43 @@ type TraceCounter interface {
 	CountTraces(ctx context.Context, d Day) (map[string]int, error)
 }
 
+// ProposedCounter는 승인 게이트가 남긴 proposed 사건 수를 제안한 봇별로 모아 온다.
+type ProposedCounter interface {
+	CountProposed(ctx context.Context, d Day) (map[string]int, error)
+}
+
+// OntologyCounter는 온톨로지에 쓰인 객체 수를 봇별로 모아 온다.
+type OntologyCounter interface {
+	CountOntology(ctx context.Context, d Day) (OntologyCounts, error)
+}
+
 // Collect는 두 수를 모아 Run을 부른다. 어느 한쪽이 실패하면 그쪽을 nil로 넘겨
 // Run이 기대 봇 전부를 문제로 올리게 하고, 실패 원인은 errs로 함께 돌려준다.
 func Collect(ctx context.Context, d Day, expect []Expectation, calls CallCounter, traces TraceCounter) (Report, []error) {
+	rep, _, errs := collectRuns(ctx, d, expect, calls, traces)
+	return rep, errs
+}
+
+// CollectOntology는 Collect에 온톨로지 대사를 더한다. 수를 받지 못한 비교는 NotCompared로 올리고,
+// 실패 원인은 errs로 함께 돌려준다.
+func CollectOntology(ctx context.Context, d Day, expect []Expectation, calls CallCounter, traces TraceCounter, proposed ProposedCounter, objects OntologyCounter) (Report, []error) {
+	rep, t, errs := collectRuns(ctx, d, expect, calls, traces)
+	p, err := proposed.CountProposed(ctx, d)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("proposed 사건 수 수집: %w", err))
+		p = nil
+	}
+	o, err := objects.CountOntology(ctx, d)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("온톨로지 수 수집: %w", err))
+		o = OntologyCounts{}
+	}
+	rep.Ontology = RunOntology(expect, t, p, o)
+	return rep, errs
+}
+
+// collectRuns는 받은 trace 수도 돌려준다. 받지 못했으면 nil이다.
+func collectRuns(ctx context.Context, d Day, expect []Expectation, calls CallCounter, traces TraceCounter) (Report, map[string]int, []error) {
 	var errs []error
 	c, err := calls.CountCalls(ctx, d)
 	if err != nil {
@@ -43,12 +77,13 @@ func Collect(ctx context.Context, d Day, expect []Expectation, calls CallCounter
 	} else if c == nil {
 		c = map[string]int{}
 	}
-	t, err := traces.CountTraces(ctx, d)
+	counted, err := traces.CountTraces(ctx, d)
+	t := counted
 	if err != nil {
 		errs = append(errs, fmt.Errorf("trace 수 수집: %w", err))
-		t = nil
+		counted, t = nil, nil
 	} else if t == nil {
 		t = map[string]int{}
 	}
-	return Run(d.Label, expect, c, t), errs
+	return Run(d.Label, expect, c, t), counted, errs
 }

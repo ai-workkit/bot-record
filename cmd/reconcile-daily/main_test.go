@@ -241,3 +241,112 @@ func TestRunLangfuse(t *testing.T) {
 		t.Errorf("쿼리 %q", gotQuery)
 	}
 }
+
+func TestRunOntology(t *testing.T) {
+	const (
+		okOntology = `{"day":"2026-12-22","bot_runs":{"review":5},"proposals":{"review":2}}`
+		okProposed = `{"day":"2026-12-22","proposed":{"review":2}}`
+	)
+	tests := []struct {
+		name     string
+		ontology string // 비면 파일을 만들지 않음
+		proposed string
+		traces   string // 비면 testdata 그대로
+		wantCode int
+		wantOut  string // 출력 전체
+	}{
+		{"일치", okOntology, okProposed, "", 0,
+			"day=2026-12-22 ok=true problems=0\n"},
+		{"BotRun이 적음", `{"day":"2026-12-22","bot_runs":{"review":4},"proposals":{"review":2}}`, okProposed, "", 1,
+			"day=2026-12-22 ok=false problems=1\nbot_run_mismatch bot=review records=5 objects=4 trace 5건, BotRun 4건\n"},
+		{"Proposal이 많음", `{"day":"2026-12-22","bot_runs":{"review":5},"proposals":{"review":3}}`, okProposed, "", 1,
+			"day=2026-12-22 ok=false problems=1\nproposal_mismatch bot=review records=2 objects=3 proposed 사건 2건, Proposal 3건\n"},
+		{"BotRun 수가 없는 봇", `{"day":"2026-12-22","bot_runs":{},"proposals":{"review":2}}`, okProposed, "", 1,
+			"day=2026-12-22 ok=false problems=1\nbot_run_mismatch bot=review records=5 objects=- trace 5건, BotRun 수 없음\n"},
+		{"호출 불일치와 함께", `{"day":"2026-12-22","bot_runs":{"review":5},"proposals":{"review":2}}`, okProposed, `{"day":"2026-12-22","traces":{"review":4}}`, 1,
+			"day=2026-12-22 ok=false problems=2\nmismatch bot=review calls=5 traces=4 호출 5건, 기록 4건\nbot_run_mismatch bot=review records=4 objects=5 trace 4건, BotRun 5건\n"},
+		{"온톨로지 파일 없음", "", okProposed, "", 1,
+			"day=2026-12-22 ok=false problems=2\nnot_compared bot= records=- objects=- BotRun 수가 없어 비교하지 못함\nnot_compared bot= records=- objects=- Proposal 수가 없어 비교하지 못함\nerror 온톨로지 수 수집: 온톨로지 수 파일 읽기: open DIR/ontology.json: no such file or directory\n"},
+		{"proposed 날짜 다름", okOntology, `{"day":"2026-12-21","proposed":{"review":2}}`, "", 1,
+			"day=2026-12-22 ok=false problems=1\nnot_compared bot= records=- objects=- proposed 사건 수가 없어 비교하지 못함\nerror proposed 사건 수 수집: proposed 사건 수 파일 DIR/proposed.json의 날짜 \"2026-12-21\"가 \"2026-12-22\"와 다름\n"},
+		{"trace 파일 깨짐", okOntology, okProposed, `{`, 1,
+			"day=2026-12-22 ok=false problems=2\nsilent bot=review calls=0 traces=0 수집 결과가 없음: 수집기가 멈췄는지 확인\nnot_compared bot= records=- objects=- trace 수가 없어 비교하지 못함\nerror trace 수 수집: trace 수 파일 DIR/traces.json: unexpected EOF\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := copyTestdata(t)
+			for file, content := range map[string]string{"ontology.json": tt.ontology, "proposed.json": tt.proposed, "traces.json": tt.traces} {
+				if content != "" {
+					write(t, filepath.Join(dir, file), content)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), ontologyArgs(dir), time.Now, &stdout, &stderr)
+			if code != tt.wantCode {
+				t.Fatalf("종료 코드 %d, want %d\n%s%s", code, tt.wantCode, stdout.String(), stderr.String())
+			}
+			if got := strings.ReplaceAll(stdout.String(), dir, "DIR"); got != tt.wantOut {
+				t.Errorf("출력\n%s기대\n%s", got, tt.wantOut)
+			}
+		})
+	}
+}
+
+func ontologyArgs(dir string) []string {
+	return []string{"-expect", dir + "/expect.json", "-calls-dir", dir + "/calls", "-traces-file", dir + "/traces.json",
+		"-ontology-file", dir + "/ontology.json", "-proposed-file", dir + "/proposed.json", "-day", "2026-12-22"}
+}
+
+// 한쪽만 주면 두 비교 가운데 하나가 빠진 채 정상으로 끝나므로 인자 오류로 본다.
+func TestRunOntologyNeedsBothFiles(t *testing.T) {
+	for _, flag := range []string{"-ontology-file", "-proposed-file"} {
+		t.Run(flag, func(t *testing.T) {
+			dir := copyTestdata(t)
+			args := []string{"-expect", dir + "/expect.json", "-calls-dir", dir + "/calls", "-traces-file", dir + "/traces.json", "-day", "2026-12-22", flag, dir + "/x.json"}
+			var stderr bytes.Buffer
+			if code := run(context.Background(), args, time.Now, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "함께") {
+				t.Fatalf("종료 코드 %d, stderr %q", code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestRunOntologyJSON(t *testing.T) {
+	dir := copyTestdata(t)
+	write(t, filepath.Join(dir, "proposed.json"), `{"day":"2026-12-22","proposed":{}}`)
+	tests := []struct{ name, ontology, want string }{
+		{"일치", `{"day":"2026-12-22","bot_runs":{"review":5},"proposals":{}}`,
+			`{"day":"2026-12-22","ok":true,"problems":[],"ontology_problems":[],"errors":[]}`},
+		{"수가 없으면 null", `{"day":"2026-12-22","bot_runs":{},"proposals":{}}`,
+			`{"day":"2026-12-22","ok":false,"problems":[],"ontology_problems":[{"bot":"review","kind":"bot_run_mismatch","records":5,"objects":null,"detail":"trace 5건, BotRun 수 없음"}],"errors":[]}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			write(t, filepath.Join(dir, "ontology.json"), tt.ontology)
+			var stdout bytes.Buffer
+			run(context.Background(), append(ontologyArgs(dir), "-json"), time.Now, &stdout, io.Discard)
+			if got := strings.TrimSpace(stdout.String()); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// 온톨로지 파일을 주지 않으면 출력이 전과 같다.
+func TestRunWithoutOntologyKeepsOutput(t *testing.T) {
+	dir := copyTestdata(t)
+	write(t, filepath.Join(dir, "traces.json"), `{"day":"2026-12-22","traces":{"review":4}}`)
+	args := []string{"-expect", dir + "/expect.json", "-calls-dir", dir + "/calls", "-traces-file", dir + "/traces.json", "-day", "2026-12-22"}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{args, "day=2026-12-22 ok=false problems=1\nmismatch bot=review calls=5 traces=4 호출 5건, 기록 4건\n"},
+		{append(args, "-json"), `{"day":"2026-12-22","ok":false,"problems":[{"bot":"review","kind":"mismatch","calls":5,"traces":4,"detail":"호출 5건, 기록 4건"}],"errors":[]}` + "\n"},
+	} {
+		var stdout bytes.Buffer
+		if code := run(context.Background(), tt.args, time.Now, &stdout, io.Discard); code != 1 || stdout.String() != tt.want {
+			t.Errorf("code %d\ngot  %swant %s", code, stdout.String(), tt.want)
+		}
+	}
+}

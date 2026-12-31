@@ -43,7 +43,7 @@
 | `otelrecord/` | `record.Run`을 OTel span 트리로 기록, GenAI·Langfuse 속성 이름 대응, traceparent 전파 | 코드 |
 | `cmd/botrecord-emit` | JSON 실행 기록 한 건을 OTLP HTTP/protobuf로 보냄. 송신 오류는 종료 코드 1, 입력·검사 오류는 2 | 코드 |
 | `deploy/collector/` | 로컬 확인용 OTel Collector 설정(OTLP HTTP 수신, debug 출력) | 코드 |
-| `reconcile/` | 일일 대사: 불일치, 침묵, 등록 안 된 봇, 수집 멈춤 | 코드 |
+| `reconcile/` | 일일 대사: 불일치, 침묵, 등록 안 된 봇, 수집 멈춤, 온톨로지 `BotRun`·`Proposal` 수 불일치 | 코드 |
 | `deploy/reconcile/expect.json` | 일일 대사의 운영 기대 봇 목록 | 설정 |
 | `langfuse/` | Langfuse Observations API v2 클라이언트(`reconcile-daily -traces langfuse`가 사용) | 코드 |
 | `callog/` | 봇이 실행마다 남기는 호출 기록(`<날짜>.jsonl`, UTC 하루 한 파일)과 봇별 trace 수 세기 | 코드 |
@@ -61,6 +61,8 @@
 ```sh
 go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FILE [-day YYYY-MM-DD] [-json]
 go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces langfuse [-day YYYY-MM-DD] [-json]
+# 온톨로지 대사까지. 위 두 명령 어느 쪽에나 붙인다
+go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces-file FILE -ontology-file FILE -proposed-file FILE
 ```
 
 - 하루는 UTC `[00:00Z, 다음 날 00:00Z)`. `-day` 기본값은 UTC 기준 어제
@@ -74,6 +76,27 @@ go run ./cmd/reconcile-daily -expect expect.json -calls-dir DIR -traces langfuse
   - 평문 http는 루프백 주소에만 허용한다
 - 페이지가 50개를 넘으면 잘린 수로 대사하지 않고 오류로 끝낸다
 - 429는 `Retry-After`만큼 한 번 기다린 뒤 다시 시도한다
+
+### 온톨로지 대사
+
+| 비교 | 기록 쪽(`records`) | 온톨로지 쪽(`objects`) | 다르면 |
+|---|---|---|---|
+| 실행 | trace 수(`-traces`) | `BotRun` 수(`-ontology-file`의 `bot_runs`) | `bot_run_mismatch` |
+| 제안 | `proposed` 사건 수(`-proposed-file`의 `proposed`) | `Proposal` 수(`-ontology-file`의 `proposals`) | `proposal_mismatch` |
+
+```json
+{"day":"2026-12-22","bot_runs":{"review-bot":5},"proposals":{"review-bot":1}}
+{"day":"2026-12-22","proposed":{"review-bot":1}}
+```
+
+- 두 파일은 함께 준다. 하나만 주면 종료 코드 2. 둘 다 주지 않으면 온톨로지 대사를 하지 않고 출력도 전과 같다
+- 봇 이름은 `bot.id`다. `bot:` 접두사를 붙이지 않는다
+- `proposed`는 사건을 남긴 `bot-approval`이 아니라 제안한 봇으로 센다
+- `proposals`에는 접수되지 않은 `refused` 제안을 넣지 않는다. 이런 제안에는 `proposed` 사건이 없다
+- 봇이 한쪽에만 있으면 불일치다. 다른 쪽이 0이어도 같다. 없는 수는 0이 아니라 텍스트에서 `-`, JSON에서 `null`로 적는다
+- 양쪽에 모두 없는 봇은 보고하지 않는다. 돌아야 하는 봇이 돌지 않은 것은 `min_runs`가 잡는다
+- 파일이 없거나 깨졌거나 날짜가 다르면 그 비교를 `not_compared`로 올리고 종료 코드 1. 필드가 빠지거나 값이 `null`인 것도 오류다. 하나도 없는 날은 `{}`로 적는다
+- 문제는 JSON의 `ontology_problems`에 적는다. 대사했는데 문제가 없으면 빈 배열, 대사하지 않았으면 필드가 없다
 
 ## 로컬 Collector 확인
 
@@ -118,11 +141,14 @@ go test -race ./...
 - 로컬 Collector 0.167.0에 `botrecord-emit`을 두 번(둘째는 sampled 플래그 `00`인 `-traceparent`) 실행해 span 6개 수신, 그중 3개가 넘긴 trace ID인 것을 확인.
 - `bot.config_hash`·`bot.input_source`·`bot.human_review_ms` 검사, 교정 판정(`CorrectedWithin`), 평균·중앙값·최댓값 출력의 단위 테스트(고정 데이터).
 - 응답 없는 수신기에 span 3000개를 보낼 때 `Emit`의 상한, 상한 뒤 남은 span을 끝내지 않는 것, `botrecord-emit` 종료 코드 1, 숫자가 든 규약 이름 검사의 단위 테스트.
+- 온톨로지 대사의 단위 테스트(고정 파일). 가드(한쪽에만 있는 봇, 수 없음과 0의 구분, 수집 실패 시 비교하지 않음, 등록 안 된 봇, 날짜·빠진 필드·`null`·음수·겹친 키 거부, 두 파일 함께, 온톨로지 파일이 없을 때 전과 같은 출력)를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - 30일·90일 창 경계와 `DecodeRun`의 잘못된 UTF-8·짝 없는 서로게이트 거부. 창 길이를 바꾸거나 거부를 빼면 테스트가 실패하는지도 확인했다.
 
 ### 못 한 것
 
 - 30일·90일 되돌림·후속 수정 수집과 score를 남기는 재채점 작업, 실행 기록에 설정 해시를 채우는 코드(판정 함수만 있음). 호출처와 해시 계산 방법은 [설계](docs/design/correction-and-config-hash.md).
+- 실제 온톨로지와 `proposed` 사건의 대사. 온톨로지에 하루 수를 세는 경로가 없고 `proposed` 사건을 봇별로 세는 코드도 없어 파일로만 받는다.
+- 자정에 걸친 제안. 온톨로지에 기록한 시각과 게이트가 접수한 시각이 다른 날이면 양쪽 날에 불일치가 난다.
 - 그날 호출 기록 파일이 없으면 수집 실패로 보므로, 호출형 봇(`min_runs: 0`)만 있어 아무 일도 없는 날에도 실패가 난다. 운영 뒤 거짓 경보가 잦으면 다시 정한다.
 - 저널이 WAL 모드로 쓰이는 중일 때의 읽기 전용 열기(복사본으로만 확인), 저널 자동 복사.
 - 예약 실행·알림, 봇 쪽 `callog.Append` 연동, 회사 Langfuse 대사(#2 결정 뒤), 자체 운영 v3 지원.

@@ -1,4 +1,5 @@
 // reconcile-daily는 하루 단위 대사를 돌린다. 봇 호출 기록과 trace 수를 맞춰 보고,
+// 온톨로지 쪽 수를 받으면 BotRun 수와 Proposal 수도 맞춰 본다.
 // 문제나 수집 오류가 있으면 종료 코드 1, 인자나 기대 목록이 틀리면 2를 돌려준다.
 package main
 
@@ -11,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/ai-workkit/bot-record/langfuse"
@@ -28,6 +30,8 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	callsDir := fs.String("calls-dir", "", "호출 기록 폴더")
 	tracesSrc := fs.String("traces", "file", "trace 수 출처: file 또는 langfuse(LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY 환경 변수)")
 	tracesFile := fs.String("traces-file", "", "trace 수 JSON 파일(-traces file일 때)")
+	ontologyFile := fs.String("ontology-file", "", "온톨로지 BotRun·Proposal 수 JSON 파일(-proposed-file과 함께)")
+	proposedFile := fs.String("proposed-file", "", "proposed 사건 수 JSON 파일(-ontology-file과 함께)")
 	dayArg := fs.String("day", "", "대사할 UTC 날짜 YYYY-MM-DD(기본: 어제)")
 	asJSON := fs.Bool("json", false, "JSON으로 출력")
 	if err := fs.Parse(args); err != nil {
@@ -35,6 +39,9 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 	}
 	if *expectPath == "" || *callsDir == "" {
 		return usageError(stderr, "-expect, -calls-dir가 필요함")
+	}
+	if (*ontologyFile == "") != (*proposedFile == "") {
+		return usageError(stderr, "-ontology-file과 -proposed-file은 함께 줘야 함")
 	}
 	traces, err := tracesSource(*tracesSrc, *tracesFile)
 	if err != nil {
@@ -52,7 +59,15 @@ func run(ctx context.Context, args []string, now func() time.Time, stdout, stder
 		return usageError(stderr, err)
 	}
 
-	report, errs := reconcile.Collect(ctx, day, expect, reconcile.CallLog{Dir: *callsDir}, traces)
+	calls := reconcile.CallLog{Dir: *callsDir}
+	var report reconcile.Report
+	var errs []error
+	if *ontologyFile == "" {
+		report, errs = reconcile.Collect(ctx, day, expect, calls, traces)
+	} else {
+		report, errs = reconcile.CollectOntology(ctx, day, expect, calls, traces,
+			reconcile.FileProposed{Path: *proposedFile}, reconcile.FileOntology{Path: *ontologyFile})
+	}
 	if *asJSON {
 		err = writeJSON(stdout, report, errs)
 	} else {
@@ -113,11 +128,16 @@ func readExpect(path string) ([]reconcile.Expectation, error) {
 }
 
 func writeText(w io.Writer, r reconcile.Report, errs []error) error {
-	if _, err := fmt.Fprintf(w, "day=%s ok=%t problems=%d\n", r.Day, r.OK() && len(errs) == 0, len(r.Problems)); err != nil {
+	if _, err := fmt.Fprintf(w, "day=%s ok=%t problems=%d\n", r.Day, r.OK() && len(errs) == 0, len(r.Problems)+len(r.Ontology)); err != nil {
 		return err
 	}
 	for _, p := range r.Problems {
 		if _, err := fmt.Fprintf(w, "%s bot=%s calls=%d traces=%d %s\n", p.Kind, p.Bot, p.Calls, p.Traces, p.Detail); err != nil {
+			return err
+		}
+	}
+	for _, p := range r.Ontology {
+		if _, err := fmt.Fprintf(w, "%s bot=%s records=%s objects=%s %s\n", p.Kind, p.Bot, countOrDash(p.Records), countOrDash(p.Objects), p.Detail); err != nil {
 			return err
 		}
 	}
@@ -129,16 +149,27 @@ func writeText(w io.Writer, r reconcile.Report, errs []error) error {
 	return nil
 }
 
+// countOrDash는 수가 없는 봇을 0과 구분해 적는다.
+func countOrDash(n *int) string {
+	if n == nil {
+		return "-"
+	}
+	return strconv.Itoa(*n)
+}
+
 func writeJSON(w io.Writer, r reconcile.Report, errs []error) error {
 	out := struct {
 		Day      string              `json:"day"`
 		OK       bool                `json:"ok"`
 		Problems []reconcile.Problem `json:"problems"`
-		Errors   []string            `json:"errors"`
+		// 온톨로지 대사를 하지 않았으면 필드가 없고, 했는데 문제가 없으면 빈 배열이다.
+		Ontology []reconcile.OntologyProblem `json:"ontology_problems,omitzero"`
+		Errors   []string                    `json:"errors"`
 	}{
 		Day:      r.Day,
 		OK:       r.OK() && len(errs) == 0,
 		Problems: append([]reconcile.Problem{}, r.Problems...),
+		Ontology: r.Ontology,
 		Errors:   make([]string, 0, len(errs)),
 	}
 	for _, e := range errs {

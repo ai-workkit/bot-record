@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"os"
 
@@ -46,4 +47,79 @@ func (f FileTraces) CountTraces(_ context.Context, d Day) (map[string]int, error
 		}
 	}
 	return in.Traces, nil
+}
+
+// FileOntology는 {"day":"2026-12-22","bot_runs":{"review-bot":5},"proposals":{"review-bot":1}} 모양의 JSON에서
+// 온톨로지 객체 수를 읽는다. 온톨로지에 하루 수를 세는 경로가 생기기 전과 테스트에서 쓴다.
+type FileOntology struct{ Path string }
+
+// CountOntology는 파일의 BotRun 수와 Proposal 수를 돌려준다. 두 값 중 하나라도 없으면 오류다.
+func (f FileOntology) CountOntology(_ context.Context, d Day) (OntologyCounts, error) {
+	var in struct {
+		Day       string          `json:"day"`
+		BotRuns   map[string]*int `json:"bot_runs"`
+		Proposals map[string]*int `json:"proposals"`
+	}
+	name := "온톨로지 수 파일"
+	if err := readCountFile(name, f.Path, &in); err != nil {
+		return OntologyCounts{}, err
+	}
+	runs, err := checkCounts(name, f.Path, "bot_runs", in.Day, d, in.BotRuns)
+	if err != nil {
+		return OntologyCounts{}, err
+	}
+	proposals, err := checkCounts(name, f.Path, "proposals", in.Day, d, in.Proposals)
+	if err != nil {
+		return OntologyCounts{}, err
+	}
+	return OntologyCounts{BotRuns: runs, Proposals: proposals}, nil
+}
+
+// FileProposed는 {"day":"2026-12-22","proposed":{"review-bot":1}} 모양의 JSON에서 proposed 사건 수를 읽는다.
+type FileProposed struct{ Path string }
+
+// CountProposed는 파일의 proposed 사건 수를 제안한 봇별로 돌려준다.
+func (f FileProposed) CountProposed(_ context.Context, d Day) (map[string]int, error) {
+	var in struct {
+		Day      string          `json:"day"`
+		Proposed map[string]*int `json:"proposed"`
+	}
+	name := "proposed 사건 수 파일"
+	if err := readCountFile(name, f.Path, &in); err != nil {
+		return nil, err
+	}
+	return checkCounts(name, f.Path, "proposed", in.Day, d, in.Proposed)
+}
+
+// readCountFile은 JSON 파일 하나를 v로 읽는다. 모르는 필드, 겹친 키, 뒤에 붙은 글은 오류다.
+func readCountFile(name, path string, v any) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("%s 읽기: %w", name, err)
+	}
+	if err := jsonv2.Unmarshal(raw, v, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return fmt.Errorf("%s %s: %w", name, path, err)
+	}
+	return nil
+}
+
+// checkCounts는 날짜와 값을 검사한다. 빠진 필드와 null은 0건이 아니라 오류다.
+func checkCounts(name, path, field, day string, d Day, in map[string]*int) (map[string]int, error) {
+	if day != d.Label {
+		return nil, fmt.Errorf("%s %s의 날짜 %q가 %q와 다름", name, path, day, d.Label)
+	}
+	if in == nil {
+		return nil, fmt.Errorf("%s %s에 %s가 없음", name, path, field)
+	}
+	out := make(map[string]int, len(in))
+	for bot, n := range in {
+		if n == nil {
+			return nil, fmt.Errorf("%s %s: %s의 %s 값이 null", name, path, bot, field)
+		}
+		if *n < 0 {
+			return nil, fmt.Errorf("%s %s: %s의 %s 값 %d가 음수", name, path, bot, field, *n)
+		}
+		out[bot] = *n
+	}
+	return out, nil
 }
