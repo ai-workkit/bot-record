@@ -5,7 +5,7 @@
 기록은 span 속성과 Score 두 층이다.
 
 - span 층: 봇 실행 한 번마다 OTel span으로 남는 사실
-- Score 층: 나중에 사람·규칙·판정자가 붙이는 평가. Langfuse Score로 남는다
+- Score 층: 나중에 사람·규칙·판정자가 붙이는 평가. Langfuse Score로 남는다. 보내는 방법과 항목은 [설계](design/score-push.md)
 - trace 하나는 "봇이 맡은 일 한 건"(PR 하나, 알림 하나, 메신저 스레드 하나, 배포 하나)에 묶는다
 - 같은 일을 다시 시도한 실행도 같은 trace에 붙여 실패 시도의 비용을 포함한다
 - OTel GenAI 표준 이름(`gen_ai.*`)이 있는 속성은 그대로 쓴다. 나머지는 `bot.` 접두사를 붙인다

@@ -1,5 +1,5 @@
-// Package langfuse는 Langfuse 공개 API를 읽는 최소 클라이언트다. 기록 송신은 otelrecord가 맡고,
-// 여기서는 대사에 필요한 조회만 한다.
+// Package langfuse는 Langfuse 공개 API의 최소 클라이언트다. 기록 송신은 otelrecord가 맡고,
+// 여기서는 대사에 필요한 조회와 Score 쓰기만 한다.
 package langfuse
 
 import (
