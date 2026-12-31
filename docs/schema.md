@@ -51,6 +51,17 @@
 | `revert_or_fix_within_14d` | Score | 머지 뒤 되돌림·후속 수정(놓침 계산) |
 | `revert_or_fix_within_30d`, `revert_or_fix_within_90d` | Score | 뒤늦은 교정 여부. 판정은 `record.CorrectedWithin`, 호출처는 [설계](design/correction-and-config-hash.md) |
 
+## Langfuse에서 보이는 자리
+
+| Langfuse | 기록 | 비고 |
+|---|---|---|
+| 세션 | `bot.channel_id`, `bot.thread_id` | 두 값을 이은 해시. 스레드가 없으면 비어 있음 |
+| 버전 | `bot.version` | 모든 span |
+| 환경 | 기록에 없음 | 보내는 쪽 설정(`ExportConfig.Environment`, `botrecord-emit -environment`). 비면 `default` |
+| 비용 | 단계의 `bot.cost_usd` | 루트의 값은 보내지 않음 |
+
+- 근거와 정한 이유는 [설계](design/otel-span.md)의 「#42」 절
+
 ## 교정 판정과 보고
 
 - 창은 `[머지 시각, 머지 시각 + N일]`, 양 끝 포함

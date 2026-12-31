@@ -2,8 +2,12 @@ package otelrecord
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -53,11 +57,14 @@ func Emit(ctx context.Context, tr trace.Tracer, r record.Run, opt Options) (trac
 	if err != nil {
 		return trace.SpanContext{}, err
 	}
+	shared := langfuseShared(r)
+	root.attrs = append(root.attrs, shared...)
 	steps := make([]spanPlan, len(r.Steps))
 	for i, s := range r.Steps {
 		if steps[i], err = planStep(s); err != nil {
 			return trace.SpanContext{}, fmt.Errorf("단계 %d(%s): %w", i, s.Name, err)
 		}
+		steps[i].attrs = append(steps[i].attrs, shared...)
 	}
 
 	timeout := opt.Timeout
@@ -160,8 +167,51 @@ func planStep(s record.Step) (spanPlan, error) {
 		p.name, p.kind = s.Name, trace.SpanKindInternal
 		attrs = append(attrs, attribute.String(lfObservationType, lfSpan))
 	}
+	// 루트의 비용은 단계의 합이라 단계에서만 보낸다. 둘 다 보내면 Langfuse가 두 번 더한다.
+	if cost, ok := s.Attrs[record.CostUSD]; ok {
+		details, err := costDetails(cost)
+		if err != nil {
+			return spanPlan{}, fmt.Errorf("%s: %w", record.CostUSD, err)
+		}
+		attrs = append(attrs, attribute.String(lfCostDetails, details))
+	}
 	p.attrs = attrs
 	return p, nil
+}
+
+// costDetails는 비용을 Langfuse의 JSON 문자열로 만든다. 소수 아홉째 자리에서 반올림한다.
+// 0.5542320000000001처럼 긴 소수는 Collector의 가림이 카드번호로 보고 지워 비용이 빠진다.
+func costDetails(cost any) (string, error) {
+	var usd float64
+	switch v := cost.(type) {
+	case float64:
+		usd = v
+	case int64:
+		usd = float64(v)
+	case int:
+		usd = float64(v)
+	default:
+		return "", fmt.Errorf("값 타입 %T는 변환할 수 없음", cost)
+	}
+	details, err := json.Marshal(map[string]float64{"total": math.Round(usd*1e9) / 1e9})
+	return string(details), err
+}
+
+// langfuseShared는 모든 span에 넣는 Langfuse 속성이다. Langfuse는 span마다 읽으므로 루트에만 넣으면
+// 단계의 토큰과 비용이 세션과 버전에서 빠진다.
+func langfuseShared(r record.Run) []attribute.KeyValue {
+	attrs := []attribute.KeyValue{attribute.String(lfVersion, r.Attrs[record.BotVersion].(string))}
+	if thread, _ := r.Attrs[record.ThreadID].(string); thread != "" {
+		channel, _ := r.Attrs[record.ChannelID].(string)
+		attrs = append(attrs, attribute.String(lfSessionID, sessionID(channel, thread)))
+	}
+	return attrs
+}
+
+// sessionID는 방과 스레드로 만든 세션 id다. 스레드 id는 방 안에서만 유일하다.
+func sessionID(channel, thread string) string {
+	sum := sha256.Sum256([]byte(channel + "\x00" + thread))
+	return hex.EncodeToString(sum[:16])
 }
 
 // attributes는 record.Span을 정렬된 OTel 속성 목록으로 바꾼다.

@@ -56,6 +56,8 @@ func TestRun(t *testing.T) {
 		{"서버 400", string(good), []string{"-endpoint", bad.URL + "/v1/traces", "-service", "t"}, 1, "", true},
 		{"깨진 traceparent", string(good), []string{"-endpoint", ok.URL + "/v1/traces", "-service", "t", "-traceparent", "00-x"}, 2, "", true},
 		{"엔드포인트 없음", string(good), []string{"-service", "t"}, 2, "", true},
+		{"환경", string(good), []string{"-endpoint", ok.URL + "/v1/traces", "-service", "t", "-environment", "local"}, 0, "trace_id=", false},
+		{"틀린 환경 이름", string(good), []string{"-endpoint", ok.URL + "/v1/traces", "-service", "t", "-environment", "Local"}, 2, "", true},
 		{"평문 원격", string(good), []string{"-endpoint", "http://example.com/v1/traces", "-service", "t"}, 2, "", true},
 	}
 	for _, tc := range tests {
