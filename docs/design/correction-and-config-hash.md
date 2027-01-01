@@ -1,7 +1,7 @@
 # 교정 판정·요약의 호출처와 설정 해시 계산
 
 - 대상 이슈: ai-workkit/bot-record#32
-- 상태: 정함. 호출 코드는 아직 없음
+- 상태: 정함. `record.CorrectedWithin`과 설정 해시는 부르는 코드가 있음. `record.Summarize`는 아직 없음
 - 기준 코드: `bot-runtime` `0ef809c`, `review-bot` `8b5e519`
 
 ## 호출처
@@ -10,8 +10,8 @@
 
 ### `record.CorrectedWithin`
 
-- 호출처: `reviewbot score followup`(`score.FollowUps`)에 30일·90일 창을 더해 부름
-- 지금 `FollowUps`는 창이 14일로 고정(`FollowupWindow`). 창을 인자로 받아 그 창 끝까지 커밋을 따라가야 함
+- 호출처: `reviewbot score followup`(`score.FollowUps`). 창은 `--days`의 14(기본값), 30, 90
+- `FollowUps`는 창을 인자로 받아 그 창 끝까지 커밋을 따라감
 
 | 인자 | 넘기는 값 |
 |---|---|
@@ -28,11 +28,11 @@
 ### `record.Summarize`
 
 - 호출처: `reviewbot report --week`의 「첫 사람 리뷰까지 시간」(ai-workkit/review-bot#17)
-- `weekly/report.go`의 중앙값·최댓값 직접 계산을 바꿔 평균까지 함께 출력. 값의 단위는 시간
+- 아직 부르지 않음. `weekly/report.go`의 중앙값·최댓값 직접 계산을 바꿔 평균까지 함께 출력. 값의 단위는 시간
 
 ### 필요한 판
 
-- 두 함수는 `v0.1.1` 태그에 없음. 새 태그를 내고 `review-bot`의 `go.mod`를 올려야 함
+- 두 함수는 `v0.1.1` 태그에 없음. `review-bot`의 `go.mod`는 그 뒤의 커밋을 가리킴
 
 ## 설정 해시(`bot.config_hash`)
 
@@ -56,5 +56,5 @@
 
 ## 남은 것
 
-- 30일·90일 재채점 구현과 결과를 적을 자리. 담당 이슈 없음
-- 운영 실행에 `bot.config_hash`를 적는 호출. `bot-runtime`에 `eval.LoadSettings`와 `Settings.RecordHash`는 있고, 부르는 워커는 아직 없음(모델 호출 ai-workkit/bot-runtime#25, 실행 기록 ai-workkit/bot-runtime#30)
+- 30일·90일 결과를 적을 자리. `reviewbot score export`는 `score followup`의 결과를 받지 않음. 담당 이슈 없음
+- `weekly/report.go`가 `record.Summarize`를 부르게 바꾸기

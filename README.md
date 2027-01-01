@@ -268,7 +268,7 @@ go test -race ./...
 
 ### 못 한 것
 
-- 30일·90일 되돌림·후속 수정 수집과 score를 남기는 재채점 작업, 실행 기록에 설정 해시를 채우는 코드(판정 함수만 있음). 호출처와 해시 계산 방법은 [설계](docs/design/correction-and-config-hash.md).
+- 30일·90일 되돌림·후속 수정의 score를 Langfuse에 남기기. 수집과 판정은 `review-bot`의 `score followup --days`에 있고, 결과를 보내는 길이 없다. 호출처와 해시 계산 방법은 [설계](docs/design/correction-and-config-hash.md).
 - 실제 Langfuse에서 세션, 버전, 환경, 비용이 화면에 나오는지. `bot-deploy`의 `tests/obs-live.sh`에서 `botrecord-emit` 판을 올리면 CI에서 볼 수 있다.
 - 실제 Langfuse에 같은 기록을 두 번 보낸 뒤 화면의 단계와 비용이 합쳐지는 데 걸리는 시간. 테이블의 키만 4.98.0 소스로 확인했다.
 - 실제 Langfuse에 Score 보내기. 요청 형식과 저장 키만 4.98.0 소스로 확인했다.
@@ -277,6 +277,6 @@ go test -race ./...
 - `-traces langfuse`는 보관 기간이 지난 날을 가려내지 않는다. 지워진 trace는 `mismatch`나 `silent`로 나온다.
 - 그날 호출 기록 파일이 없으면 수집 실패로 보므로, 호출형 봇(`min_runs: 0`)만 있어 아무 일도 없는 날에도 실패가 난다. 운영 뒤 거짓 경보가 잦으면 다시 정한다.
 - 저널이 WAL 모드로 쓰이는 중일 때의 읽기 전용 열기(복사본으로만 확인), 저널 자동 복사.
-- 예약 실행·알림, 봇 쪽 `callog.Append` 연동, 회사 Langfuse 대사(#2 결정 뒤), 자체 운영 v3 지원.
+- 예약 실행·알림, 봇 쪽 `callog.Append` 연동, 회사 Langfuse 대사, 자체 운영 v3 지원.
 - 원격 https 서버 송신, 재전송 대기열.
-- 회사 Langfuse 연결(인증 값은 #2 결정 뒤), 재채점 작업, 1~9단계 구현.
+- 회사 Langfuse 연결, 1~9단계 구현.

@@ -109,15 +109,13 @@ collector outcome export > outcomes.jsonl && botrecord-score -outcomes < outcome
 | 봇 | 그대로 되는지 | 필요한 일 |
 |---|---|---|
 | `work-bot` 피드백 | `route_label`, `helpful_reaction`, `intervention_should_not_have`, `answer_resolved`를 그대로 읽음 | 실행을 `botrecord-emit -batch`나 `StableIDs`로 보내야 `-runs`로 이어짐 |
-| `review-bot` 채점 보고서 | JSON 하나라 아래처럼 바꿔야 함 | 보고서에 trace id가 없음 |
+| `review-bot` 채점 보고서 | `reviewbot score export`가 바꿈 | 실행 기록(`--runs`)이 있어야 trace id를 구함. `score followup`의 결과는 받지 않음 |
 | `ops-board` 투표 | 못 보냄 | 대상이 trace가 아니라 알림이고 누른 사람 id가 들어 있음 |
 
-`review-bot`의 보고서를 바꾸는 예. 판정하지 못한 지적(`null`)은 뺌
+`review-bot`의 보고서를 바꿔 보내는 예. 판정하지 못한 지적(`null`)은 뺌
 
 ```sh
-jq -c --arg t "$TRACE_ID" \
-  '.scores[] | select(.value != null) | {trace_id: $t, name, value, subject: .finding_id}' report.json |
-  botrecord-score
+reviewbot score export --report merged.json --runs runs.jsonl --out scores.jsonl && botrecord-score < scores.jsonl
 ```
 
 ## 안전장치와 테스트
