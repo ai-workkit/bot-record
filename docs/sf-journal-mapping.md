@@ -40,10 +40,10 @@ sfjournal-convert -journal PATH -repository owner/name -trigger human [-out runs
 | outcome | cause | `bot.execution_status` |
 |---|---|---|
 | `published`, `no_change`, `skipped`, `waiting` | 무엇이든 | `success` |
-| `failed` | `timeout` | `timeout` |
+| `failed`, `blocked`, `escalated` | `timeout` | `timeout` |
 | `failed` | 그 밖 | `failure` |
 | `interrupted` | 무엇이든 | `failure` |
-| `blocked`, `escalated` | 무엇이든 | `undecidable` |
+| `blocked`, `escalated` | 그 밖 | `undecidable` |
 | 그 밖 | | 변환을 멈추고 오류 |
 | (`ended_at` NULL) | | 변환하지 않고 `skipped_open`으로 셈 |
 

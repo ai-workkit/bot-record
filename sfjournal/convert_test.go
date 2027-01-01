@@ -45,6 +45,9 @@ func TestConvert_Status(t *testing.T) {
 		{"interrupted", "", "failure"},
 		{"blocked", "blocked", "undecidable"},
 		{"escalated", "", "undecidable"},
+		{"escalated", "budget", "undecidable"},
+		{"escalated", "timeout", "timeout"},
+		{"published", "timeout", "success"},
 	}
 	for _, c := range cases {
 		t.Run(c.outcome+"/"+c.cause, func(t *testing.T) {
