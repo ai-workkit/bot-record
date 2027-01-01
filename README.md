@@ -6,6 +6,61 @@
 - 개인 프로젝트로 만들고, 나중에 회사 환경에서 검증한다
 - 사내 자료, 사내 주소, 토큰은 넣지 않는다. 회사 쪽 값은 설정으로 받는다
 
+## 구조와 기술
+
+<!-- archdeck:figure -->
+<a href="README-diagrams/bot-record-tech.svg#gh-light-mode-only"><img alt="bot-record의 구조와 기술" src="README-diagrams/bot-record-tech.svg"></a><a href="README-diagrams/bot-record-tech.dark.svg#gh-dark-mode-only" style="display:none"><img alt="bot-record의 구조와 기술" src="README-diagrams/bot-record-tech.dark.svg"></a>
+
+<details><summary>dg</summary>
+
+```dg
+fig bot-record-tech "bot-record의 구조와 기술" box=row
+cols a b c
+rows r1 r2 r3 r4
+node runs "봇의 실행 기록" "record.Run 형식" icon=file col=a row=r1
+node emit "기록 보내기" "OpenTelemetry Go SDK" icon=metrics col=b row=r1
+node otel "OTel Collector" "OTLP/HTTP 수신" icon=sink col=c row=r1
+node verdict "판정 기록" "봇의 평가, 온톨로지 판정" icon=file col=a row=r2
+node score "평가 보내기" "Go net/http" icon=quality col=b row=r2
+node lf "Langfuse" "Observations v2, Scores" icon=org col=c row=r2
+node calls "호출 기록" "하루 한 파일" icon=file col=a row=r3
+node daily "일일 대사" "Go 명령, HMAC-SHA256" icon=contract col=b row=r3
+node onto "온톨로지" "하루 수 API" icon=graph col=c row=r3
+node journal "software-factory 저널" "SQLite" icon=storage col=a row=r4
+node conv "저널 변환, 기준선" "modernc.org/sqlite" icon=pipeline col=b row=r4
+node gh "GitHub" "REST API" icon=org col=c row=r4
+zone own "bot-record" kind=ours : emit score daily conv
+runs -> emit "JSON"
+emit -> otel "OTLP"
+otel -> lf "OTLP" k=ctrl
+verdict -> score "JSON Lines"
+score -> lf "HTTPS" k=ctrl
+calls -> daily "JSON Lines"
+daily -> lf "HTTPS" k=rule
+daily -> onto "HTTPS" k=ctrl
+journal -> conv "SQL" k=rule
+conv -> gh "HTTPS" k=rule
+legend line data "전달"
+legend line rule "읽기"
+legend line ctrl "운영 전"
+```
+
+</details>
+<!-- /archdeck:figure -->
+
+- 모두 Go 라이브러리와 한 번 돌고 끝나는 명령이다. 상주하는 서버와 자기 DB는 없다
+- 「운영 전」은 코드나 설정은 있지만 실제 서비스끼리 이어 돌리지 않은 연결이다. Collector에서 Langfuse로 보내는 설정은 `bot-deploy`에 있다. 이 저장소의 Collector 설정은 로컬 확인용이라 받은 것을 화면에만 낸다
+
+| 무엇 | 기술 | 쓰는 곳 |
+|---|---|---|
+| 언어 | Go | 전체 |
+| 기록 스키마 | YAML(`go.yaml.in/yaml/v4`) | `schema/bot-record.yaml` |
+| 실행 기록 전송 | OpenTelemetry Go SDK, OTLP/HTTP protobuf | `otelrecord/`, `cmd/botrecord-emit` |
+| 평가와 조회 | Langfuse 공개 API, `net/http` | `langfuse/`, `cmd/botrecord-score` |
+| 일일 대사 | JSON Lines 파일, Langfuse, 온톨로지 API(HMAC-SHA256 서명) | `reconcile/`, `cmd/reconcile-daily` |
+| 저널 읽기 | SQLite 읽기 전용, `modernc.org/sqlite`(cgo 없음) | `sfjournal/`, `baseline/` |
+| 로컬 확인 | OpenTelemetry Collector(Docker) | `deploy/collector/` |
+
 ## 원칙
 
 1. 되돌리기 어려운 동작은 사람이 승인한다. 봇은 `{action, target, reason}` 제안만 낸다. 승인은 `bot-approval` 게이트가, 실행은 서명을 검증하는 `bot-guard` 실행기가 한다
@@ -26,8 +81,8 @@
 | `ui-qa` | Playwright TC, 단언 보호, 가상 고객 실험 폴더 | 생성됨(3단계) |
 | `ops-board` | 늘 느린 곳 규칙, 알림 투표, 이슈 후보, 차단 후보 | 생성됨(4·5단계) |
 | `work-bot` | 메신저 수신과 규칙 분기, 현황판 | 생성됨(6·8단계) |
-| `bot-runtime` | 공용 런타임: 이벤트 관문, 디스패처, 공용 워커, 예산, 게시기, 봇 정의(`bots/`) | 생성 예정 |
-| `bot-deploy` | 사내 쿠버네티스·Compose·로컬 배포, Postgres·Temporal 자체 운영 구성 | 생성 예정 |
+| `bot-runtime` | 공용 런타임: 이벤트 관문, 디스패처, 공용 워커, 예산, 게시기, 봇 정의(`bots/`) | 생성됨 |
+| `bot-deploy` | 사내 쿠버네티스·Compose·로컬 배포, Postgres·Temporal 자체 운영 구성 | 생성됨 |
 | `ontology` | 온톨로지 서비스: 객체·링크 정의, 질의·제안·권한 API, 수집기, 액션 유형 | 서비스로 확장 |
 | 기존 `llm-wiki`, `software-factory` | 위키·담당 찾기, 구현 | 이어서 사용 |
 
