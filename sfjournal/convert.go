@@ -113,6 +113,10 @@ func executionStatus(r RunRow) (string, error) {
 	case "interrupted":
 		return "failure", nil
 	case "blocked", "escalated":
+		// 시간 상한에 닿은 실행은 escalated로 닫힘
+		if r.Cause == "timeout" {
+			return "timeout", nil
+		}
 		return "undecidable", nil
 	}
 	return "", fmt.Errorf("run %d: 모르는 outcome %q", r.ID, r.Outcome)
