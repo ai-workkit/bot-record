@@ -2,7 +2,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -21,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-workkit/bot-record/internal/jsonl"
 	"github.com/ai-workkit/bot-record/langfuse"
 	"github.com/ai-workkit/bot-record/otelrecord"
 	"github.com/ai-workkit/bot-record/record"
@@ -107,7 +107,7 @@ func run(ctx context.Context, args []string, client *langfuse.Client, stdin io.R
 	var lines []line
 	latest := map[string]int{}  // Score id → lines의 자리
 	skipped := map[string]int{} // Score로 남기지 않는 판정의 종류 → 수
-	err = eachLine(stdin, func(n int, data []byte) error {
+	err = jsonl.Each(stdin, func(n int, data []byte) error {
 		var l line
 		var skip string
 		var err error
@@ -274,7 +274,7 @@ func readRuns(path, botID string) (traces map[string]runTrace, err error) {
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
 	traces = map[string]runTrace{}
-	return traces, eachLine(f, func(n int, data []byte) error {
+	return traces, jsonl.Each(f, func(n int, data []byte) error {
 		r, err := record.DecodeRun(bytes.NewReader(data))
 		if err != nil {
 			return fmt.Errorf("%s %d번째 줄: %w", path, n, err)
@@ -295,25 +295,6 @@ func readRuns(path, botID string) (traces map[string]runTrace, err error) {
 		traces[event] = next
 		return nil
 	})
-}
-
-// eachLine은 빈 줄을 뺀 줄마다 fn을 부른다. 줄 번호는 빈 줄도 센다.
-func eachLine(r io.Reader, fn func(n int, data []byte) error) error {
-	in := bufio.NewReader(r)
-	for n := 1; ; n++ {
-		data, err := in.ReadBytes('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return err
-		}
-		if data = bytes.TrimSpace(data); len(data) > 0 {
-			if err := fn(n, data); err != nil {
-				return err
-			}
-		}
-		if err != nil {
-			return nil
-		}
-	}
 }
 
 // say는 터미널에 쓴다. 쓰기 실패는 알릴 곳이 없어 종료 코드로만 드러난다.
