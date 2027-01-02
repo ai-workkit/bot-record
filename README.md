@@ -106,6 +106,7 @@ legend line ctrl "운영 전"
 | `langfuse/` | Langfuse 공개 API 클라이언트. Observations v2 조회(`reconcile-daily -traces langfuse`)와 Score 쓰기(`botrecord-score`) | 코드 |
 | `langfuse/langfusetest/` | 테스트용 가짜 Langfuse. 봇 저장소의 테스트도 씀 | 코드 |
 | `cmd/botrecord-score` | 봇의 평가 기록이나 온톨로지의 판정(`-outcomes`) JSON Lines를 Langfuse Score로 보냄. 다시 보내도 늘지 않음. 보내지 못한 줄이 있으면 종료 코드 1. 형식과 보내는 항목은 `docs/design/score-push.md` | 코드 |
+| `usage/`, `cmd/botrecord-usage` | 실행 기록 JSON Lines에서 기간(하루, ISO 주)과 봇별 실행 수, 토큰, 비용을 더해 표나 JSON으로 냄. 네트워크를 쓰지 않음. 합에서 빠진 줄이 있으면 종료 코드 1, 옵션·파일 오류는 2 | 코드 |
 | `callog/` | 봇이 실행마다 남기는 호출 기록(`<날짜>.jsonl`, UTC 하루 한 파일)과 봇별 trace 수 세기 | 코드 |
 | `cmd/reconcile-daily` | 일일 대사 명령. 문제나 수집 오류가 있으면 종료 코드 1, 인자 오류는 2 | 코드 |
 | `sfjournal/` | software-factory SQLite 저널을 읽기 전용으로 읽어 `record.Run`으로 바꿈. 대응표는 `docs/sf-journal-mapping.md` | 코드 |
@@ -234,6 +235,31 @@ go run ./cmd/botrecord-score -outcomes < outcomes.jsonl   # 온톨로지의 coll
 - `-outcomes`는 온톨로지의 판정을 있는 이름으로 바꿔 보낸다. 지적의 판정은 `review-bot`의 `score export`가 보내므로 건너뛴다. 맞는 이름이 없는 판정도 건너뛰고, 건너뛴 것은 `건너뜀 wrong_block 2건`처럼 수로 적는다. 모르는 `kind`와 `trace_id`가 빈 제안의 판정은 거부한다
 - 입력 형식, 변환 표, 다시 보내기, 봇마다 할 일은 [설계](docs/design/score-push.md)
 
+## 사용량 집계
+
+```sh
+go run ./cmd/botrecord-usage [-by week|day] [-since YYYY-MM-DD] [-until YYYY-MM-DD] [-json] [runs.jsonl ...]
+# software-factory 저널의 12월을 날마다
+go run ./cmd/sfjournal-convert -journal journal-copy.db -repository owner/name -trigger human -out runs.jsonl
+go run ./cmd/botrecord-usage -by day -since 2026-12-01 -until 2026-12-31 runs.jsonl
+```
+
+```text
+period    bot               runs  not_success  input_tokens  output_tokens  tokens_unknown  cost_usd  cost_unknown
+2026-W52  review-bot        2     1            17000         1000           0               0.0495    1
+2026-W53  software-factory  1     0            -             -              1               -         1
+total                       3     1            17000         1000           1               0.0495    2
+```
+
+- 입력은 `record.Run`을 한 줄에 하나씩 적은 파일이다. `botrecord-emit -batch`에 주는 것과 같다. 파일을 주지 않으면 표준 입력을 읽는다. Langfuse와 Collector가 없어도 된다
+- 기간은 실행이 시작한 때로 나누고 UTC다. `-since`와 `-until`은 그날을 포함한다
+- `not_success`는 `failure`, `timeout`, `undecidable`이다. 이 실행의 토큰과 비용도 합에 들어간다
+- `tokens_unknown`, `cost_unknown`은 값이 일부나 전부 빠진 실행 수다. 0이 아니면 그 줄의 합은 실제보다 작다. 아는 값이 하나도 없으면 `-`로 적는다. 모르는 비용을 단가로 추정하지 않는다
+- 모델을 부르지 않은 실행은 모름이 아니라 0이다
+- 루트의 값이 있으면 루트만, 없으면 단계의 합을 센다. 값을 모르는 모델 단계가 있고 루트가 아는 단계의 합보다 크지 않으면 모름이다. 저널은 비용을 모를 때도 루트에 0을 적는다
+- 같은 실행(봇, 저장소, 일, 이벤트, 시작 시각이 같음)은 마지막 줄만 센다. 저널을 다시 변환해 앞 파일과 겹쳐도 두 번 더하지 않는다
+- 읽지 못한 줄은 표준 오류에 적고 나머지를 더한 뒤 종료 코드 1로 끝난다. JSON에는 `invalid_lines`로 남는다
+
 ## 검증
 
 ```sh
@@ -267,10 +293,12 @@ go test -race ./...
 - `botrecord-emit -batch`와 정해진 trace id·span id의 단위 테스트. 두 번 보내기, 응답만 실패한 뒤 이어서 보내기, 지난 시각, 틀린 줄을 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - `schema/`, `langfuse/` Score 쓰기, `cmd/botrecord-score`의 단위 테스트. 같은 파일을 두 번 보내기, 바뀐 판정, 거부하는 줄 열네 가지, 일부 실패 뒤 다시 보내기를 가짜 Langfuse(httptest, 4.98.0과 같은 키로 저장)로 확인했다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - 온톨로지 판정의 변환 표, 거부하는 줄 스무 가지, 두 번 보내기의 단위 테스트. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다. 임시 Postgres 18.7에서 온톨로지의 `outcome.Record`와 `outcome.Export`가 쓴 네 줄도 읽어 하나를 보내고 셋을 건너뛰는 것을 봤다(Langfuse는 가짜 서버).
+- `usage/`, `cmd/botrecord-usage`의 단위 테스트. 루트와 단계의 겹침, 빠진 값, 부동소수점 오차, 주와 날의 경계, 겹친 실행, 틀린 줄, 실제 변환기를 거친 저널 줄을 봤다. 가드를 하나씩 빼면 테스트가 실패하는지도 확인했다.
 - 30일·90일 창 경계와 `DecodeRun`의 잘못된 UTF-8·짝 없는 서로게이트 거부. 창 길이를 바꾸거나 거부를 빼면 테스트가 실패하는지도 확인했다.
 
 ### 못 한 것
 
+- 실제 저널과 운영 기록으로 사용량 집계를 돌려 보기. 표본 기록으로만 돌렸다.
 - 30일·90일 되돌림·후속 수정의 score를 Langfuse에 남기기. 수집과 판정은 `review-bot`의 `score followup --days`에 있고, 결과를 보내는 길이 없다. 호출처와 해시 계산 방법은 [설계](docs/design/correction-and-config-hash.md).
 - 실제 Langfuse에서 세션, 버전, 환경, 비용이 화면에 나오는지. `bot-deploy`의 `tests/obs-live.sh`에서 `botrecord-emit` 판을 올리면 CI에서 볼 수 있다.
 - 실제 Langfuse에 같은 기록을 두 번 보낸 뒤 화면의 단계와 비용이 합쳐지는 데 걸리는 시간. 테이블의 키만 4.98.0 소스로 확인했다.
